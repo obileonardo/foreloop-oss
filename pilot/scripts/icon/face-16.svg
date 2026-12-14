@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges"><title>Foreloop face icon, drawn on the 16 px grid</title>
+<defs><linearGradient id="b" x1="0" y1="1" x2="0" y2="15" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FDFDFD"/><stop offset="1" stop-color="#D3D4D7"/></linearGradient></defs>
+<rect x="1" y="2" width="14" height="14" rx="3.5" fill="#A3A5AA" shape-rendering="geometricPrecision"/>
+<rect x="1" y="1" width="14" height="14" rx="3.5" fill="url(#b)" shape-rendering="geometricPrecision"/>
+<rect x="2" y="2" width="12" height="9" rx="1.5" fill="#1B1C1F" shape-rendering="geometricPrecision"/>
+<rect x="3" y="3" width="10" height="7" fill="#EEF0F2"/>
+<path fill="#16171A" d="M4,5h3v3h-3ZM9,5h3v3h-3ZM7,8h2v1h-2Z"/>
+<path fill="#EEF0F2" d="M5,6h1v1h-1ZM10,6h1v1h-1Z"/>
+<rect x="9" y="12" width="4" height="1" fill="#1B1C1F"/>
+</svg>

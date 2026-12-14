@@ -1,0 +1,87 @@
+import CryptoKit
+import Foundation
+
+/// Local Test calls have no directory or persistent identities. The invite never travels over the socket.
+public struct CallInvite: Equatable, Sendable {
+    public let port: UInt16
+    private let secret: UUID
+
+    public init?(port: UInt16) {
+        guard port >= 1024 else { return nil }
+        self.port = port
+        secret = UUID()
+    }
+
+    public init?(code: String) {
+        let parts = code.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, let port = UInt16(parts[0]), port >= 1024,
+              let secret = UUID(uuidString: String(parts[1])) else { return nil }
+        self.port = port
+        self.secret = secret
+    }
+
+    public var code: String { "\(port).\(secret.uuidString)" }
+
+    private var key: SymmetricKey { SymmetricKey(data: Data(secret.uuidString.utf8)) }
+
+    private func challenge(_ nonce: UUID, guest: String?) -> Data {
+        Data((nonce.uuidString + (guest.map { "/join/" + $0 } ?? "/host")).utf8)
+    }
+
+    public func proof(_ nonce: UUID, guest: String? = nil) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: challenge(nonce, guest: guest), using: key))
+    }
+
+    public func verifies(_ proof: Data, nonce: UUID, guest: String? = nil) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: challenge(nonce, guest: guest), using: key)
+    }
+}
+
+public enum CallMessage: Codable, Sendable, Equatable {
+    case challenge(UUID, Data)
+    case join(String, Data)
+    case admitted(String)
+    case mic(Bool)
+    case sound(rate: Int, pcm: Data)
+    case cast(String)
+    case stopped
+
+    public static let maximumFrame = 128 * 1024
+    public static func length(_ header: Data) -> Int? {
+        guard header.count == 4 else { return nil }
+        let n = header.reduce(0) { ($0 << 8) | Int($1) }
+        return (1...maximumFrame).contains(n) ? n : nil
+    }
+
+    public func packet() -> Data? {
+        guard let data = try? JSONEncoder().encode(self), data.count <= Self.maximumFrame else { return nil }
+        var count = UInt32(data.count).bigEndian
+        return withUnsafeBytes(of: &count) { Data($0) } + data
+    }
+
+    public static func name(_ candidate: String) -> String {
+        let filtered = candidate.unicodeScalars.filter { !$0.properties.isBidiControl &&
+            !CharacterSet.controlCharacters.contains($0) }
+        let text = String(filtered.prefix(28)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? String(UUID().uuidString.prefix(8)) : text
+    }
+
+    /// Forward visible text only. Fail closed on oversized frames, hidden buffers and private key fragments.
+    public static func preview(_ rows: [String], secure: Bool, atBottom: Bool) -> String? {
+        guard !secure, atBottom, !rows.isEmpty, rows.count <= 250 else { return nil }
+        let text = rows.joined(separator: "\n")
+        guard text.utf8.count <= 48 * 1024,
+              !text.localizedCaseInsensitiveContains("PRIVATE KEY-----") else { return nil }
+        let filtered = String(text.unicodeScalars.filter {
+            !$0.properties.isBidiControl && ($0 == "\n" || !CharacterSet.controlCharacters.contains($0))
+        })
+        let safe = SafetyGuards.redactSecrets(in: filtered)
+        guard !safe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              CallMessage.cast(safe).packet() != nil else { return nil }
+        return safe
+    }
+
+    public static func validAudio(rate: Int, pcm: Data) -> Bool {
+        (8_000...192_000).contains(rate) && (2...32_768).contains(pcm.count) && pcm.count.isMultiple(of: 2)
+    }
+}

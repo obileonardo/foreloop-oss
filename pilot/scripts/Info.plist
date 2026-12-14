@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>ForeloopPilot</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.elvisobi.foreloop.pilot</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Foreloop</string>
+    <key>CFBundleDisplayName</key>
+    <string>Foreloop</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.9</string>
+    <key>CFBundleVersion</key>
+    <string>75</string>
+    <key>ForeloopUpdateChannel</key>
+    <string>public</string>
+    <key>ForeloopUpdateRepository</key>
+    <string>obileonardo/foreloop-oss</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Allow Foreloop to use your microphone when you unmute a call or start agent voice chat or dictation.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn speech into an editable Channel draft on this Mac when you choose Dictate.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+</dict>
+</plist>

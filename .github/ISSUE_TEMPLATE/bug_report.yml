@@ -1,0 +1,68 @@
+name: Bug
+description: Something in Foreloop does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected security issue, use the [private reporting route](https://github.com/obileonardo/foreloop-oss/blob/main/SECURITY.md).
+        Remove sensitive terminal output, tokens, and personal paths from ordinary bug reports.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Shell or an agent Space
+        2. Switch the layout to One Silo
+        3. Trigger the issue
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Terminal (input, paste, find, tabs, splits)
+        - Spaces
+        - Layouts and Looks
+        - Projects, context, and memory
+        - Agents, Channels, and approvals
+        - Meters
+        - Skills Library and MCP servers
+        - Settings and shortcuts
+        - Build, updates, and install
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Foreloop version or commit
+      placeholder: Foreloop 0.1.9
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and chip
+      placeholder: macOS 15.4, Apple Silicon
+    validations:
+      required: true
+  - type: input
+    id: look
+    attributes:
+      label: Layout and Look
+      placeholder: Workstation, Midnight Glass
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Redacted screenshots, console logs, or test output.

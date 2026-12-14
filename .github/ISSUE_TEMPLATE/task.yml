@@ -1,0 +1,25 @@
+name: Feature or Improvement
+description: Propose a focused change, feature, or documentation improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What problem this solves and what should be true when finished.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Proposed scope
+      description: What is in scope and what should stay out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How to verify
+      description: Unit tests, manual checks, or layouts/Looks to inspect.
+    validations:
+      required: true

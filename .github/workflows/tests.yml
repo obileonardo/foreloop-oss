@@ -1,0 +1,69 @@
+# Runs the Swift tests, localization parity check, and script syntax checks.
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "pilot/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/workflows/tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "pilot/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.md"
+      - ".github/workflows/tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-test:
+    name: swift test
+    # Draft pull requests skip the run; marking one ready for review starts it.
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      # Xcode 27.1 carries Swift 6.4, the toolchain the app is built and tested with.
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: pilot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for Swift 6.4
+        run: |
+          version=$(swift --version 2>&1)
+          echo "$version"
+          [[ "$version" == *"Swift version 6.4"* ]] || { echo "::error::Expected Swift 6.4"; exit 1; }
+
+      - name: Check localization tables and script syntax
+        run: |
+          python3 scripts/check-localizations.py
+          for script in scripts/*.sh; do
+            sh -n "$script"
+          done
+          python3 -c "import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8'), filename=str(p)) for p in sorted(pathlib.Path('scripts').rglob('*.py'))]"
+
+      - name: Cache SwiftPM downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pilot/.build/spm-cache
+          key: spm-${{ runner.os }}-${{ hashFiles('pilot/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      # The GUI probes stay local: they need a window server and Accessibility permission.
+      - name: Run tests
+        run: make test

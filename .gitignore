@@ -1,0 +1,11 @@
+exports/
+taste-board/
+.foreloop/
+.DS_Store
+.env*
+build/
+.build/
+DerivedData/
+*.xcuserdata
+node_modules/
+.claude/

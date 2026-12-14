@@ -1,0 +1,17 @@
+# Foreloop Safety Model
+
+Foreloop hosts real shells and AI agent CLIs on macOS. This document summarizes Foreloop's core safety boundaries and verification controls.
+
+| Area | Hazard | Control in Foreloop |
+|---|---|---|
+| File deletion and writes | Unintended deletion or overwrite outside a project | Foreloop's file browser deletes via macOS Trash rather than `unlink`; managed Channel agents work in isolated Git worktrees and propose diffs that require separate exact-diff approval before writing; POSIX `openat`/`O_NOFOLLOW` prevents symlink escapes in project file access and version checkpoints. |
+| Outward actions | Pushing code, merging PRs, or running installs without consent | Foreloop-managed Git pushes, PR creations, merges, CLI install commands, and proposed edits land in the Approvals inbox showing the exact command or diff before execution. |
+| Secret handling | Credentials written to logs, transcripts, handoffs, or version snapshots | `SafetyGuards.redactSecrets` scrubs private keys, API key prefixes, Bearer tokens, and `KEY=/TOKEN=/SECRET=/PASSWORD=` lines before writing logs, transcripts, handoffs, or diagnostics. Version checkpoints additionally skip binary, hidden, `.gitignore`d, and sensitive files. Pattern redaction is best-effort and cannot guarantee catching every custom secret format. |
+| Protected directories | Indexing sensitive local folders during bulk scans or recovery | `SafetyGuards.isExcludedPath` excludes `.ssh`, `.gnupg`, `Secrets.noindex`, and `OneDrive*` roots across scans, handoffs, recovery, and checkpoints. |
+| Prompt injection | Untrusted repo files, diffs, or agent text hijacking Foreloop controls | Only the human Channel composer parses `!`, `@`, and `/use` commands. Forwarded Channel updates are labeled untrusted reference data. Claude status-line relay skips repo-tracked `.claude/settings.json` by default (`FORELOOP_TRUST_PROJECT_STATUSLINE=1` required to opt in) and rejects symlinks via `O_NOFOLLOW`. |
+| Paste protection | Multiline or escape-sequence pastes auto-executing commands | Bracketed paste is enabled by default; Foreloop prompts before pasting line breaks into programs without bracketed paste or any text containing `ESC[201~`, and before Foreloop itself inserts `sudo` commands from history. |
+| Local previews and calls | Unintended network exposure | `ProjectPreview` restricts navigation strictly to loopback (`localhost`, `127.0.0.1`, `[::1]`) with matching scheme, host, and port. `LocalCall` is gated strictly to non-daily `Foreloop Test` builds, binds only to IPv4 loopback, authenticates peers with HMAC-SHA256 challenge-response, and never accepts remote terminal input. |
+| Updates and runtime | Tampered release archives or over-broad macOS entitlements | `PrivateUpdateService` verifies HTTPS host allowlists, exact byte size, SHA-256 digest, ZIP entry traversal/symlink rules, deep strict `codesign`, matching Developer ID team, and Apple notarization (`spctl --assess`) before atomic bundle swap. Hardened-runtime release builds request only `com.apple.security.device.audio-input` (microphone for voice input). |
+| Platform terms | Scraping private provider web sessions | Usage adapters use only documented official CLI commands, official status-line hooks, or local logs; unavailable readings display explicitly as unavailable. |
+
+To report a security issue privately, follow [SECURITY.md](../SECURITY.md).
