@@ -44,6 +44,7 @@ bundle: build
 		else \
 			echo "No matching symbols file, so the symbols stay in the app."; \
 		fi; \
+		python3 scripts/check-release-paths.py "$$BINARY" || exit 1; \
 	fi; \
 	for bundle in "$$BIN_DIR"/*.bundle; do \
 		if [ -d "$$bundle" ]; then cp -R "$$bundle" "$(APP_BUNDLE)/Contents/Resources/"; fi; \

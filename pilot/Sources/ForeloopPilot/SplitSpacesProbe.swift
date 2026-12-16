@@ -216,6 +216,7 @@ struct SplitSpacesProbe {
         model.spaces[index] = SpaceRuntime(definition: unavailable, resolution: .init(binaryPath: nil))
         model.selectSpace(id: "gemini")
         try await Task.sleep(for: .milliseconds(250))
+        await ProbeControls.exposeNativeHierarchy()
         try capture("compact-missing-partner")
         var labels = ["Open the \(definition.cliName) install guide", "Remove \(definition.name) from the bar"]
         if model.installPlan(for: "gemini") != nil { labels.append("Install \(definition.cliName)") }
@@ -227,6 +228,7 @@ struct SplitSpacesProbe {
         }
         model.spaces[index] = SpaceRuntime(definition: definition, resolution: .init(binaryPath: "/bin/zsh"))
         try await Task.sleep(for: .milliseconds(200))
+        await ProbeControls.exposeNativeHierarchy()
         guard let start = axElement("Start \(definition.name)", role: "AXButton"), let frame = ax(start, "accessibilityFrame") as? NSValue,
               !frame.rectValue.isEmpty && target.contains(frame.rectValue) else { throw Failure("The idle partner's Start action was clipped") }
         try capture("compact-idle-partner")

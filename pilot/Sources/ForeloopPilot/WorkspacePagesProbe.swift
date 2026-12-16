@@ -73,6 +73,58 @@ struct WorkspacePagesProbe {
         }
     }
 
+    func checkLaunchPreview(capture: (String) throws -> Void) async throws {
+        let project = directory.appendingPathComponent("Orchard")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        model.openProject(project, in: "shell")
+        var agent = AgentProfile()
+        agent.name = "Aster"
+        agent.role = "Design review"
+        agent.model = "review-2"
+        agent.budgetPercent = 20
+        agent.instructions = "Review keyboard navigation."
+        agent.contextFiles = ["Guide.md"]
+        agent.permissions.writeFolders = ["Design"]
+        guard let saved = try model.saveAgent(agent) else { throw Failure("Could not save fixture") }
+        let ui = ProbeControls(window: window)
+        let original = model.spaces.flatMap { $0.panes.map { $0.id } }
+        for layout in WorkspaceLayout.allCases {
+            model.selectLayout(layout)
+            for look in [LookPreset.paperStudio, .midnightGlass] {
+                model.selectLook(look)
+                for size in [NSSize(width: 1440, height: 900), WorkspaceView.minimumWindowSize] {
+                    window.setContentSize(size)
+                    model.showWorkspacePage(.agents)
+                    try await Task.sleep(for: .milliseconds(380))
+                    await ProbeControls.exposeNativeHierarchy()
+                    _ = try await ui.visibleFrame("agent.policy")
+                    _ = try await ui.visibleFrame("agent.preview")
+                    try await ui.press("agent.preview")
+                    try await Task.sleep(for: .milliseconds(260))
+                    try capture(layout.rawValue + "-" + look.rawValue + "-" + String(Int(size.width)))
+                    _ = try await ui.visibleFrame("agent.preview.blocked")
+                    _ = try await ui.visibleFrame("agent.preview.channels")
+                    try await ui.press("agent.profile")
+                    _ = try await ui.visibleFrame("agent.name")
+                    model.workspaceSheet = nil
+                    try await Task.sleep(for: .milliseconds(180))
+                }
+            }
+        }
+        model.showWorkspacePage(.agents)
+        await ProbeControls.exposeNativeHierarchy()
+        try await ui.press("agent.new")
+        try await ui.press("agent.preview")
+        _ = try await ui.visibleFrame("agent.preview.save")
+        try await ui.press("agent.row.Aster")
+        try await ui.press("agent.preview")
+        try await ui.press("agent.preview.channels")
+        guard model.workspaceSheet == .channels, model.agentRoster.profiles == [saved],
+              model.spaces.flatMap({ $0.panes.map { $0.id } }) == original else {
+            throw Failure("Preview changed the roster, launched a pane or missed Channels")
+        }
+    }
+
     func run(capture: (String) throws -> Void) async throws {
         let root = directory.appendingPathComponent("Orchard")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

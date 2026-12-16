@@ -1475,3 +1475,15 @@
 "Shade to title bar" = "Shade to title bar";
 "Restore default size" = "Restore default size";
 "Expand window" = "Expand window";
+"Launch preview" = "Launch preview";
+"Save your changes to preview this agent." = "Save your changes to preview this agent.";
+"Restore this agent to preview its settings." = "Restore this agent to preview its settings.";
+"Channel only" = "Channel only";
+"Unsupported" = "Unsupported";
+"Settings excluded from this Space" = "Settings excluded from this Space";
+"Launch blocked. A terminal Space can’t enforce this agent’s permissions." = "Launch blocked. A terminal Space can’t enforce this agent’s permissions.";
+"Permissions" = "Permissions";
+"Writable folders (%@)" = "Writable folders (%@)";
+"Budget (%@)" = "Budget (%@)";
+"Context files (%@)" = "Context files (%@)";
+"Open Channels" = "Open Channels";

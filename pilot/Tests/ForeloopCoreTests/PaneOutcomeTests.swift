@@ -20,7 +20,8 @@ import Testing
     let pid = try #require(tracker.pid(for: pane))
     #expect(pid == process.processIdentifier)
     try live(pid)
-    while ends.isEmpty, .now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+    let exitDeadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while ends.isEmpty, .now < exitDeadline { try await Task.sleep(for: .milliseconds(2)) }
     try await Task.sleep(for: .milliseconds(30))
     #expect(ends.count == 1)
     #expect(!tracker.isLive(pid, paneID: pane))
@@ -52,6 +53,7 @@ import Testing
     process.arguments = ["-c", "exec " + tracker.command(for: pane, invocation: "/bin/cat")]
     process.standardInput = input
     try process.run()
+    defer { if process.isRunning { process.terminate() } }
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while tracker.pid(for: pane) == nil, .now < deadline { try await Task.sleep(for: .milliseconds(2)) }
     let pid = try #require(tracker.pid(for: pane))
@@ -59,7 +61,9 @@ import Testing
     #expect(tracker.isLive(pid, paneID: pane) && !ended)
     // It ends when its input does, not on a timer that a busy Mac could overrun.
     try input.fileHandleForWriting.close()
-    while !ended, .now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    // Only now can cat exit. Scheduling delays before EOF must not spend its exit timeout.
+    let exitDeadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while !ended, .now < exitDeadline { try await Task.sleep(for: .milliseconds(5)) }
     #expect(ended && !tracker.isLive(pid, paneID: pane))
 }
 

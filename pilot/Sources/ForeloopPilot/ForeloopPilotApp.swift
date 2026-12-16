@@ -983,6 +983,13 @@ struct ForeloopPilotApp: App {
                 finishProbe()
                 return
             }
+            if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-agent-preview") {
+                try await WorkspacePagesProbe(model: model, window: window, directory: directory).checkLaunchPreview {
+                    try capture(window, in: directory, as: $0)
+                }
+                finishProbe()
+                return
+            }
             if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-workspace-pages") {
                 try await WorkspacePagesProbe(model: model, window: window, directory: directory).run {
                     try capture(window, in: directory, as: $0)

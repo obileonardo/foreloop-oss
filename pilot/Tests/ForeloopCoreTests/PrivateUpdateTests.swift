@@ -63,9 +63,19 @@ private func fixture(_ version: String = "0.1.10", tag: String? = nil, count: In
     }
 }
 
+@Test func updateFallbackMatchesDistribution() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("scripts/Info.plist"))
+    let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    let service = PrivateUpdateService(bundle: Bundle(for: NSObject.self))
+    #expect(service.repository == plist["ForeloopUpdateRepository"] as? String)
+    #expect(service.channel.rawValue == plist["ForeloopUpdateChannel"] as? String)
+}
+
 @Test func publicUpdateRepositoryAndHostGuardsRejectUntrustedTargets() throws {
     #expect(PrivateUpdate.validRepository("obileonardo/foreloop-oss") == "obileonardo/foreloop-oss")
-    #expect(PrivateUpdate.validRepository("obileonardo/foreloop") == "obileonardo/foreloop")
+    #expect(PrivateUpdate.validRepository("example/terminal") == "example/terminal")
     for invalid in ["", "foreloop", "a/b/c", "../foreloop", "a/b?x=1", "https://github.com/a/b", "owner/bad repo"] {
         #expect(PrivateUpdate.validRepository(invalid) == nil)
     }

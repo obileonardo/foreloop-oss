@@ -1475,3 +1475,15 @@
 "Shade to title bar" = "收起到标题栏";
 "Restore default size" = "还原默认大小";
 "Expand window" = "扩大窗口";
+"Launch preview" = "启动预览";
+"Save your changes to preview this agent." = "保存更改后即可预览此智能体。";
+"Restore this agent to preview its settings." = "恢复此智能体以预览其设置。";
+"Channel only" = "仅限频道";
+"Unsupported" = "不支持";
+"Settings excluded from this Space" = "此空间无法应用的设置";
+"Launch blocked. A terminal Space can’t enforce this agent’s permissions." = "启动已被阻止。终端空间无法强制执行此智能体的权限设置。";
+"Permissions" = "权限";
+"Writable folders (%@)" = "可写文件夹（%@）";
+"Budget (%@)" = "预算（%@）";
+"Context files (%@)" = "上下文文件（%@）";
+"Open Channels" = "打开频道";

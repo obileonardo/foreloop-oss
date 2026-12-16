@@ -1233,9 +1233,13 @@ struct WorkspaceRule: View {
 /// A group's or a card's title, in the layout's naming face.
 struct SectionTitle: View {
     let text: String
+    let lineLimit: Int?
     @Environment(\.workspaceStyle) private var style
 
-    init(_ text: String) { self.text = InterfaceLanguage.text(text) }
+    init(_ text: String, lineLimit: Int? = 1) {
+        self.text = InterfaceLanguage.text(text)
+        self.lineLimit = lineLimit
+    }
 
     var body: some View {
         Text(verbatim: style.titleWords(text))
@@ -1243,7 +1247,7 @@ struct SectionTitle: View {
             .textCase(style.capitalKeys ? .uppercase : nil)
             .tracking(style.capitalKeys ? Tracking.caps : 0)
             .foregroundStyle(style.ink)
-            .lineLimit(1)
+            .lineLimit(lineLimit)
             .accessibilityLabel(text)
             .accessibilityAddTraits(.isHeader)
     }

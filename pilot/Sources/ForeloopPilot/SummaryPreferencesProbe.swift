@@ -83,7 +83,7 @@ extension TerminalInteractionProbe {
             NotificationCenter.default.addObserver(observer, selector: #selector(SummaryProbeMenu.tracking(_:)),
                                                    name: NSMenu.didBeginTrackingNotification, object: nil)
             defer { NotificationCenter.default.removeObserver(observer) }
-            try await controls.press(InterfaceLanguage.text("Session summaries"))
+            try await controls.press("summary.mode")
         }
         func snapshot(_ name: String) async throws {
             try await Task.sleep(for: .milliseconds(350))
