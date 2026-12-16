@@ -21,7 +21,7 @@ enum InterfaceLanguage {
 
     /// A control's spoken name with the thing it acts on, where the same control stands in several rows.
     static func spoken(_ name: String, about subject: String?) -> String {
-        guard let subject, !subject.isEmpty else { return name }
+        guard let subject, !subject.isEmpty, subject != name else { return name }
         return String.localizedStringWithFormat(text("%@: %@"), name, subject)
     }
 
