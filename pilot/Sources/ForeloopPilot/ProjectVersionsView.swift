@@ -2,11 +2,13 @@ import AppKit
 import ForeloopCore
 import SwiftUI
 
-struct ProjectVersionsView: View {
+/// Every saved version down the side, and what going back to one would change beside it.
+struct ProjectVersionsView<Tabs: View>: View {
     @ObservedObject var model: PilotModel
     let project: RegisteredProject
     let style: WorkspaceStyle
     var requested: UUID? = nil
+    @ViewBuilder let tabs: Tabs
 
     @State private var history: [ProjectVersions.Checkpoint] = []
     @State private var review: ProjectVersions.Review?
@@ -25,82 +27,78 @@ struct ProjectVersionsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                CapsaGlyph(icon: .history, style: style.look.icons, size: 17)
-                Text(InterfaceLanguage.text(review == nil ? "Local checkpoints" : "Review Restore"))
-                    .font(style.uiFont(size: 14, weight: .semibold)).lineLimit(2)
-                Spacer(minLength: 4)
-                if busy { ProgressView().controlSize(.small) }
-                if let review {
-                    Button(InterfaceLanguage.text("Cancel")) { reset(); InterfaceSounds.shared.play(.cancel) }
-                        .quietButton(style)
-                    Button(InterfaceLanguage.text("Restore")) { restore(review) }
-                        .disabled(move.isEmpty && !review.changes.contains { $0.kind != .addition })
-                        .accessibilityIdentifier("versions.restore")
-                } else {
-                    Button(InterfaceLanguage.text("Refresh")) {
-                        InterfaceSounds.shared.play(.refresh)
-                        load()
-                    }.quietButton(style)
-                    Button(InterfaceLanguage.text("Save Checkpoint")) {
-                        InterfaceSounds.shared.play(.checkpoint)
-                        load(save: true)
-                    }.accessibilityIdentifier("versions.capture")
-                }
+        WorkspacePage(title: "Work", icon: .layers, footed: review != nil, listed: !history.isEmpty) {
+            tabs
+        } actions: {
+            if busy { WorkspaceProgress() }
+            WorkspaceIconButton(icon: .refresh, label: "Refresh") {
+                InterfaceSounds.shared.play(.refresh)
+                load()
             }
-            .padding(.horizontal, 18).padding(.vertical, 10)
-            SurfaceRule(style: style)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if let failure { note(failure, color: style.alert) }
-                    if let review {
-                        preview(review)
-                    } else {
-                        if let receipt { result(receipt) }
-                        if let message { note(message, color: style.ink) }
-                        note("Up to 30 local versions of text files up to 1 MB each. Hidden, ignored, sensitive and binary files are skipped.")
-                        if history.isEmpty && !busy && failure == nil {
-                            LayoutEmptyState(category: .history, message: InterfaceLanguage.text("Save your first checkpoint before making changes."), style: style)
-                                .frame(maxWidth: .infinity, minHeight: 190)
-                        }
-                        ForEach(history) { checkpoint in
-                            SurfaceRule(style: style)
-                            row(checkpoint)
+            WorkspaceButton("Save Checkpoint", icon: .plus) {
+                InterfaceSounds.shared.play(.checkpoint)
+                load(save: true)
+            }
+            .accessibilityIdentifier("versions.capture")
+        } side: {
+            WorkspaceScroll {
+                LazyVStack(spacing: 0) { ForEach(history) { row($0) } }.padding(.vertical, Gap.inside)
+            }
+        } content: {
+            if review == nil && receipt == nil && message == nil && failure == nil {
+                WorkspaceEmpty(icon: .history, title: history.isEmpty && !busy ? "No checkpoints yet" : "Choose a checkpoint",
+                               message: "Up to 30 local versions of text files up to 1 MB each. Hidden, ignored, sensitive and binary files are skipped.") { EmptyView() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(busy && history.isEmpty ? 0 : 1)
+            } else {
+                WorkspaceScroll {
+                    LazyVStack(alignment: .leading, spacing: Gap.inside) {
+                        if let failure { note(failure, color: style.alert) }
+                        if let review {
+                            preview(review)
+                        } else {
+                            if let receipt { result(receipt) }
+                            if let message { note(message, color: style.ink) }
                         }
                     }
+                    .modifier(PageColumn())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                .id(review?.checkpoint.id)
             }
-            .id(review?.checkpoint.id)
+        } foot: {
+            if let review {
+                Spacer(minLength: Gap.close)
+                WorkspaceButton("Cancel") { reset(); InterfaceSounds.shared.play(.cancel) }
+                WorkspaceButton("Restore", role: .primary) { restore(review) }
+                    .disabled(move.isEmpty && !review.changes.contains { $0.kind != .addition })
+                    .accessibilityIdentifier("versions.restore")
+            }
         }
-        .foregroundStyle(style.ink)
         .disabled(busy)
         .task(id: requested) { load(open: requested) }
     }
 
     private func row(_ checkpoint: ProjectVersions.Checkpoint) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(InterfaceLanguage.text(title(checkpoint)))
-                    .font(style.uiFont(size: 13, weight: .semibold))
-                Text(checkpoint.date.formatted(date: .abbreviated, time: .standard))
-                    .font(style.monoFont(size: 11.5)).foregroundStyle(style.secondary)
+        let active = review?.checkpoint.id == checkpoint.id
+        let minute = checkpoint.date.formatted(.dateTime.month().day().hour().minute())
+        let needsSeconds = history.filter { $0.date.formatted(.dateTime.month().day().hour().minute()) == minute }.count > 1
+        let stamp = needsSeconds ? checkpoint.date.formatted(.dateTime.month().day().hour().minute().second()) : minute
+        return Button {
+            InterfaceSounds.shared.play(.reviewRestore)
+            load(open: checkpoint.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(InterfaceLanguage.text(title(checkpoint))).font(style.uiFont(.text, weight: .semibold))
+                Text(verbatim: stamp)
+                    .font(style.uiFont(.label)).foregroundStyle(style.secondary).monospacedDigit()
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 4) {
-                if let branch = checkpoint.branch {
-                    Text(verbatim: branch).lineLimit(1).truncationMode(.middle)
-                }
-                Text(verbatim: String.localizedStringWithFormat(InterfaceLanguage.text("Files %ld · Skipped %ld"),
-                                                               checkpoint.count, checkpoint.skipped))
-            }
-            .font(style.monoFont(size: 11.5)).foregroundStyle(style.secondary)
-            Button(InterfaceLanguage.text("Review Restore")) {
-                InterfaceSounds.shared.play(.reviewRestore)
-                load(open: checkpoint.id)
-            }.accessibilityIdentifier("versions.review." + checkpoint.id.uuidString)
+            .lineLimit(1)
         }
+        .buttonStyle(WorkspaceRowStyle(selected: active, tall: true))
+        .help(checkpoint.date.formatted(date: .long, time: .standard))
+        .accessibilityHint(InterfaceLanguage.text("Review Restore"))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("versions.review." + checkpoint.id.uuidString)
     }
 
     private func title(_ checkpoint: ProjectVersions.Checkpoint) -> String {
@@ -112,8 +110,17 @@ struct ProjectVersionsView: View {
     }
 
     @ViewBuilder private func preview(_ review: ProjectVersions.Review) -> some View {
-        Text(review.checkpoint.date.formatted(date: .long, time: .standard))
-            .font(style.uiFont(size: 15, weight: .semibold))
+        SectionHeader(title: review.checkpoint.date.formatted(date: .abbreviated, time: .shortened)) {
+            HStack(spacing: Gap.close) {
+                if let branch = review.checkpoint.branch {
+                    CapsaGlyph(icon: .branch, size: style.glyphs.inline).accessibilityHidden(true)
+                    Text(verbatim: branch).lineLimit(1).truncationMode(.middle)
+                }
+                Text(verbatim: String.localizedStringWithFormat(InterfaceLanguage.text("Files %ld · Skipped %ld"),
+                                                               review.checkpoint.count, review.checkpoint.skipped)).fixedSize()
+            }
+            .font(style.uiFont(.label)).foregroundStyle(style.secondary).monospacedDigit()
+        }
         if review.changes.isEmpty {
             note("The saved files already match this project.")
         } else {
@@ -124,28 +131,29 @@ struct ProjectVersionsView: View {
                      : "New files stay in the project because the recovery folder is on another volume.")
             }
             ForEach(review.changes) { change in
-                SurfaceRule(style: style)
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 12) {
-                        Text(verbatim: change.path).font(style.monoFont(size: 12.5, weight: .semibold))
+                WorkspaceRule(.quiet)
+                VStack(alignment: .leading, spacing: Gap.close) {
+                    HStack(spacing: Gap.inside) {
+                        Text(verbatim: change.path).font(style.monoFont(.text, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         Spacer(minLength: 0)
                         if change.kind == .addition && review.canSetAside {
                             Toggle(InterfaceLanguage.text("Move to recovery"), isOn: Binding(get: { move.contains(change.path) }, set: { selected in
                                 if selected { move.insert(change.path) } else { move.remove(change.path) }
                                 InterfaceSounds.shared.play(selected ? .archive : .restore)
-                            })).accessibilityIdentifier("versions.move." + change.path)
+                            })).toggleStyle(WorkspaceToggleStyle(kind: .check)).fixedSize()
+                                .accessibilityIdentifier("versions.move." + change.path)
                         } else {
                             note(change.kind == .addition ? "Keep" : change.kind == .update ? "Replace" : "Recreate")
                         }
                     }
                     if !change.excerpt.isEmpty && (change.kind != .addition || move.contains(change.path)) {
                         Text(verbatim: change.excerpt)
-                            .font(style.monoFont(size: 11.5)).lineSpacing(3).textSelection(.enabled)
+                            .font(style.monoFont(.text)).lineSpacing(style.scale.lineSpacing(.text)).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10).background(style.pageRail)
-                            .overlay(Rectangle().strokeBorder(style.border))
+                            .padding(Gap.inside)
+                            .background { FieldFace(state: ControlState()) }
                     }
                 }
             }
@@ -159,9 +167,9 @@ struct ProjectVersionsView: View {
     }
 
     private func recoveryActions(_ receipt: ProjectVersions.Receipt) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Gap.inside) {
             if let folder = receipt.setAside {
-                Button(InterfaceLanguage.text("Show recovery folder")) {
+                WorkspaceButton("Show Recovery Folder", icon: .folder) {
                     NSWorkspace.shared.activateFileViewerSelecting([folder])
                     InterfaceSounds.shared.play(.files)
                 }
@@ -172,7 +180,7 @@ struct ProjectVersionsView: View {
                 if committed && status == .approved {
                     note("Pushed to GitHub.")
                 } else {
-                    Button(InterfaceLanguage.text(committed ? "Review Push" : "Review Commit")) {
+                    WorkspaceButton(committed ? "Review Push" : "Review Commit", icon: committed ? .upload : .branch) {
                         prepare(commit, push: committed)
                     }
                     .disabled(status == .pending || status == .running || status == .waiting)
@@ -187,8 +195,8 @@ struct ProjectVersionsView: View {
     }
 
     private func note(_ key: String, color: Color? = nil) -> some View {
-        Text(InterfaceLanguage.text(key)).font(style.uiFont(size: 12.5)).foregroundStyle(color ?? style.secondary)
-            .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+        Text(InterfaceLanguage.text(key)).font(style.uiFont(.text)).foregroundStyle(color ?? style.secondary)
+            .lineSpacing(style.scale.lineSpacing(.text)).fixedSize(horizontal: false, vertical: true)
     }
 
     private func reset() {
@@ -200,7 +208,8 @@ struct ProjectVersionsView: View {
 
     private func load(save: Bool = false, open: UUID? = nil) {
         guard !busy else { return }
-        reset()
+        // The version already open stays until the next one is read, so the page never blinks empty.
+        if open == nil { reset() } else { move = []; message = nil; failure = nil }
         let project = project
         let previous = history.first?.id
         perform { store in

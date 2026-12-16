@@ -11,45 +11,17 @@ struct PlatformAccountsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !style.onCRT {
-                HStack {
-                    SurfaceTitle("Platform Accounts", style: style)
-                    Spacer()
-                    if refreshing { ProgressView().controlSize(.small).accessibilityLabel("Checking installed CLIs") }
-                    WorkspaceIconButton(icon: .refresh, label: "Refresh Platform Accounts", style: style, size: 27) {
-                        Task { await refresh(redetect: true) }
-                    }
+            DialogHeader("Platform Accounts", icon: .plug, detail: checkedAt.map { InterfaceLanguage.format("Checked %@", $0.formatted(date: .omitted, time: .shortened)) },
+                         onClose: close) {
+                WorkspaceIconButton(icon: .refresh, label: "Refresh Platform Accounts") { Task { await refresh(redetect: true) } }
                     .disabled(refreshing)
-                    WorkspaceIconButton(icon: .close, label: "Close Platform Accounts", style: style, size: 27, action: close)
-                }
-                .padding(.horizontal, 22).frame(height: 54)
-                rule
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(Array(results.enumerated()), id: \.element.id) { index, account in
-                        row(account)
-                        if index < results.count - 1 {
-                            rule.padding(.horizontal, 22)
-                        }
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            if style.onCRT {
-                SeveranceDossierFooter(status: checkedAt.map { "Checked \($0.formatted(date: .omitted, time: .shortened))" } ?? "Checking local installations…") {
-                    HStack(spacing: 10) {
-                        SeveranceDossierActionButton(title: "Refresh", icon: .refresh, iconStyle: style.look.icons) {
-                            Task { await refresh(redetect: true) }
-                        }
-                        .disabled(refreshing)
-                    }
-                }
+            if results.isEmpty {
+                WorkspaceProgress(label: InterfaceLanguage.text("Checking installed CLIs")).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                rule
-                Text(checkedAt.map { "Checked \($0.formatted(date: .omitted, time: .shortened))" } ?? "Checking local installations…")
-                    .font(style.uiFont(size: 11.5).monospacedDigit()).foregroundStyle(style.secondary)
-                    .padding(.horizontal, 22).frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
+                WorkspaceScroll {
+                    VStack(spacing: 0) { ForEach(results) { row($0) } }.padding(.top, -LineWeight.rule).clipped()
+                }
             }
         }
         .foregroundStyle(style.ink)
@@ -63,61 +35,47 @@ struct PlatformAccountsView: View {
     }
 
     private func row(_ account: PlatformAccount) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(account.definition.name).font(style.uiFont(size: 13.5, weight: .semibold))
+        HStack(spacing: Gap.inside) {
+            AgentMarkTile(spaceID: account.id, style: style, size: PortraitSize.row)
+            VStack(alignment: .leading, spacing: Gap.hair) {
+                Text(verbatim: account.definition.name).font(style.uiFont(.text, weight: .semibold))
                 if let information = account.version ?? account.binary {
-                    Text(information).font(.system(size: 11.5, design: .monospaced))
+                    Text(verbatim: information).font(style.monoFont(.label))
                         .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 if account.id != "shell", account.status != .missing, account.status != .signedOut {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        readings(for: account.id, at: context.date)
-                    }
+                    TimelineView(.periodic(from: .now, by: 30)) { context in readings(for: account.id, at: context.date) }
                 }
             }
-            Spacer(minLength: 6)
-            Text(InterfaceLanguage.text(account.status.label))
-                .font(style.uiFont(size: 12, weight: .medium))
-                .foregroundStyle(account.status == .signedIn ? style.ok : style.secondary)
-                .frame(width: 128, alignment: .leading)
-            if account.binary != nil {
-                let signIn = account.status == .signedOut && account.loginArguments != nil
-                Button(InterfaceLanguage.text(signIn ? "Sign In…" : "Open Space")) { model.openPlatformAccount(account, signIn: signIn) }
-                    .frame(width: 124, alignment: .trailing)
-            } else if CLIInstallPlan.available(for: account.definition) != nil {
-                Button(InterfaceLanguage.text("Install…")) { model.requestInstall(spaceID: account.id) }
-                    .frame(width: 124, alignment: .trailing)
-            } else if let guide = CLIInstallPlan.guide(for: account.id) {
-                Button(InterfaceLanguage.text("Install Guide")) { model.openTerminalLink(.browser(guide)) }
-                    .frame(width: 124, alignment: .trailing)
-            } else {
-                Text("Unavailable").font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                    .help(account.definition.installHint)
-                    .frame(width: 124, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            WorkspaceTag(text: InterfaceLanguage.text(account.status.label), icon: account.status == .signedIn ? .done : nil, lit: account.status == .signedIn)
+            Group {
+                if account.binary != nil {
+                    let signIn = account.status == .signedOut && account.loginArguments != nil
+                    WorkspaceButton(signIn ? "Sign In…" : "Open Space", role: signIn ? .primary : .secondary, fills: true) { model.openPlatformAccount(account, signIn: signIn) }
+                } else if CLIInstallPlan.available(for: account.definition) != nil {
+                    WorkspaceButton("Install…", icon: .download, fills: true) { model.requestInstall(spaceID: account.id) }
+                } else if let guide = CLIInstallPlan.guide(for: account.id) {
+                    WorkspaceButton("Install Guide", icon: .externalLink, fills: true) { model.openTerminalLink(.browser(guide)) }
+                } else {
+                    Text(InterfaceLanguage.text("Unavailable")).foregroundStyle(style.secondary).help(account.definition.installHint)
+                }
             }
+            .controls(about: account.definition.name)
+            .frame(width: 136)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 12)
-        .frame(minHeight: 60)
+        .settingRow()
     }
 
     @ViewBuilder private func readings(for platform: String, at date: Date) -> some View {
         if let usage = model.usage(for: platform, at: date) {
             let stale = usage.isStale(at: date)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Gap.tight) {
                 ForEach(Array(usage.windows.enumerated()), id: \.offset) { _, window in
                     let label = InterfaceLanguage.text(UsageWindowName.full(minutes: window.windowMinutes))
                     let value = (window.quotaPercent / 100).formatted(.percent.precision(.fractionLength(0...1)))
-                    HStack(spacing: 8) {
+                    HStack(spacing: Gap.close) {
                         Text(label).frame(minWidth: 48, alignment: .leading)
-                        HStack(spacing: 3) {
-                            ForEach(0..<10, id: \.self) { dot in
-                                Circle().fill(window.quotaPercent >= Double(dot + 1) * 10 ? style.ink : style.border)
-                                    .frame(width: 5, height: 5)
-                            }
-                        }
-                        .accessibilityHidden(true)
                         Text(InterfaceLanguage.format("%@ used", value))
                     }
                     .accessibilityElement(children: .combine)
@@ -126,10 +84,10 @@ struct PlatformAccountsView: View {
                                               usage.sampledAt.formatted(date: .abbreviated, time: .shortened)))
                     .foregroundStyle(style.secondary)
             }
-            .font(style.uiFont(size: 11.5).monospacedDigit())
+            .font(style.uiFont(.label).monospacedDigit())
             .foregroundStyle(stale ? style.secondary : style.ink)
         } else {
-            Text(InterfaceLanguage.text("No reported limits")).font(style.uiFont(size: 11.5))
+            Text(InterfaceLanguage.text("No reported limits")).font(style.uiFont(.label))
                 .foregroundStyle(style.secondary)
         }
     }
@@ -150,6 +108,5 @@ struct PlatformAccountsView: View {
         }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { model.closeSheet() }
 }

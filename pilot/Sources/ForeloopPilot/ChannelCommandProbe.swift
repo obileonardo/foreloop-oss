@@ -26,7 +26,7 @@ extension TerminalInteractionProbe {
             } else if field.responds(to: NSSelectorFromString("setAccessibilityValue:")) {
                 field.setValue(text, forKey: "accessibilityValue")
             } else { throw Failure("The accessible Channel composer could not accept text") }
-            try await controls.press(label == ChannelCommand.Kind.prompt.rawValue ? "Review in terminal…" : "Review " + label + "…")
+            try await controls.press(label == ChannelCommand.Kind.prompt.rawValue ? "Review in Terminal…" : "Review " + label + "…")
             try await wait(for: "The reviewed command did not reach the front window") {
                 self.model.openWindows.last == .approvals && self.model.workspaceSheet == nil
                     && self.model.approvals.first.map { !before.contains($0.id) } == true
@@ -136,12 +136,12 @@ extension TerminalInteractionProbe {
         try sample(10)
         model.inspectProject(.channels, for: project)
         try await model.reviewManagedRun(ticket, channel: channel, project: project, worktree: tree)
-        guard let under = model.approvals.first, under.allowLabel == "Run once", under.target.contains("used 10%") else {
+        guard let under = model.approvals.first, under.allowLabel == "Run Once", under.target.contains("used 10%") else {
             throw Failure("A below-budget fixture did not display its measured share and normal approval")
         }
         let stamp = try invocation.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         try sample(15)
-        try await controls.press("Run once")
+        try await controls.press("Run Once")
         try await wait(for: "Crossing the budget did not request a fresh exception before launch") {
             model.approvals.first?.id != under.id && model.approvals.first?.state == .pending
                 && model.approvals.first?.allowLabel == "Allow One Run"

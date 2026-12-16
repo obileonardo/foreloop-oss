@@ -77,6 +77,7 @@ struct WorkspacePagesProbe {
         let root = directory.appendingPathComponent("Orchard")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let ui = ProbeControls(window: window)
+        try await checkCoveredTerminal()
         model.openProject(root, in: "shell")
         guard let project = model.projects.entry(at: model.activeProjectPath), let store = model.channelStore else {
             throw Failure("Project is missing")
@@ -252,7 +253,7 @@ struct WorkspacePagesProbe {
                 try await ui.press(InterfaceLanguage.text("Animals"))
                 try await ui.press("agent.policy")
                 try capture(label + "-policy")
-                try await ui.press("agent.policy")
+                try await ui.press("agent.profile")
                 try await ui.press("workspace.channels")
                 try await checkPage(.channels)
                 try capture(label + "-channels")
@@ -280,9 +281,9 @@ struct WorkspacePagesProbe {
             try await ui.press("workspace.settings")
             guard model.openWindows.contains(.settings) else { throw Failure("Settings did not open") }
             model.closeFloatingWindow(.settings)
-            try await ui.press("workspace.call")
-            guard let host = model.calls.hostWindow else { throw Failure("Local Call did not open") }
-            host.close()
+            model.calls.show(model)
+            guard model.openWindows.contains(.call) else { throw Failure("Local Call did not open") }
+            model.closeFloatingWindow(.call)
         }
         model.selectLayout(.severance)
         window.setContentSize(NSSize(width: 1440, height: 900))
@@ -310,12 +311,12 @@ struct WorkspacePagesProbe {
                 ForEach(faces) { agent in
                     VStack(spacing: 12) {
                         PortraitDial(agent: agent, style: style, animated: false, side: 140)
-                        Text(InterfaceLanguage.text(agent.displayedPortrait.person?.subject ?? agent.displayedPortrait.shape.subject))
+                        Text(InterfaceLanguage.text(agent.displayedPortrait.shown(in: layout).person?.subject ?? agent.displayedPortrait.shape.subject))
                             .font(style.uiFont(size: 15, weight: .semibold))
                         if treatment.rotates {
                             HStack(spacing: 4) {
                                 ForEach([-1, 1], id: \.self) { direction in
-                                    AgentPortrait(portrait: agent.displayedPortrait, style: style, size: 67,
+                                    AgentPortrait(portrait: agent.displayedPortrait, style: style, size: 67, plate: false,
                                                   yaw: CGFloat(direction) * 0.76, pitch: CGFloat(direction) * 0.19)
                                 }
                             }
@@ -409,12 +410,25 @@ struct WorkspacePagesProbe {
         }
     }
 
-    private func checkPage(_ page: WorkspaceSheet) async throws {
+    /// A page rests the terminal it covers. What the terminal prints meanwhile is there when the page closes.
+    private func checkCoveredTerminal() async throws {
+        guard let pane = model.activeSpace.activePane, let view = pane.state.attachedPlatformView as? ForeloopTerminalView,
+              pane.state.paste(text: "sleep 1; echo printed-under-the-page") else { throw Failure("Missing terminal") }
+        _ = pane.state.sendKey(.enter)
+        model.showWorkspacePage(.agents)
+        try await Task.sleep(for: .seconds(2))
+        func printed() -> Bool { view.screenRows?()?.rows.contains { $0.trimmingCharacters(in: .whitespaces) == "printed-under-the-page" } == true }
+        guard !pane.state.isSurfaceVisible, printed() else { throw Failure("Covered terminal: drawing \(pane.state.isSurfaceVisible), output \(printed())") }
+        model.workspaceSheet = nil
+        guard pane.state.isSurfaceVisible, printed() else { throw Failure("The terminal stayed at rest after the page closed") }
+    }
+
+    func checkPage(_ page: WorkspaceSheet) async throws {
         try await Task.sleep(for: .milliseconds(240))
         guard model.workspaceSheet == page, window.openModal == nil else { throw Failure("Expected full workspace " + page.rawValue) }
     }
 
-    private func enter(_ text: String, in id: String) async throws {
+    func enter(_ text: String, in id: String) async throws {
         let field = try await ProbeControls(window: window).element(id)
         guard field.responds(to: NSSelectorFromString("accessibilityFrame")),
               let rect = (field.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,

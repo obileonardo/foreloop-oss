@@ -16,67 +16,40 @@ struct ForeloopSetupView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Set Up Foreloop", style: style)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close Setup", style: style, size: 27) { finish(imports: []) }
-                    .disabled(reading)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            ScrollView {
-                VStack(alignment: .leading, spacing: 17) {
-                    WorkspaceSegmentedPicker(label: "Look",
-                                             selection: Binding(get: { model.look.preset }, set: model.selectLook),
-                                             options: LookPreset.allCases.map { .init(value: $0, title: $0.name) },
-                                             style: style, showsLabel: true)
-                    rule
-                    HStack {
-                        instrumentLabel("Shell profiles", style: style)
-                        Spacer()
-                        Button(reading ? "Reading…" : "Choose Export…", action: choose).disabled(reading)
-                    }
+        SheetFrame("Set Up Foreloop", icon: .settings, width: \.sheet, height: SheetHeight.medium, onClose: { if !reading { finish(imports: []) } }) {
+            SheetPage {
+                SheetSection("Look") {
+                    WorkspaceSegmentedPicker(label: "Look", selection: Binding(get: { model.look.preset }, set: model.selectLook),
+                                             options: LookPreset.allCases.map { .init(value: $0, title: $0.name) })
+                }
+                SheetSection("Shell profiles") {
                     if imports.isEmpty {
-                        Text("Choose a Terminal.app profile or an iTerm2 profile export.").font(style.uiFont(size: 12))
-                            .foregroundStyle(style.secondary)
+                        SheetNote("Choose a Terminal.app profile or an iTerm2 profile export.")
                     } else {
                         ForEach(imports) { item in
-                            Toggle(item.profile.name, isOn: Binding(get: { selected.contains(item.id) }, set: { on in
+                            Toggle(isOn: Binding(get: { selected.contains(item.id) }, set: { on in
                                 if on { selected.insert(item.id) } else { selected.remove(item.id) }
                                 if fontSource == item.id && !on { fontSource = nil }
-                            }))
+                            })) { Text(verbatim: item.profile.name) }
                         }
                         if imports.contains(where: { $0.font != nil && selected.contains($0.id) }) {
-                            WorkspaceMenuPicker(label: "Workspace font", selection: $fontSource,
-                                                options: [.init(value: nil, title: "Keep current font")]
+                            WorkspacePicker(label: "Workspace font", selection: $fontSource, options: [.init(value: nil, title: InterfaceLanguage.text("Keep current font"))]
                                                     + imports.filter { selected.contains($0.id) }.compactMap { item in
                                                         item.font.map { .init(value: Optional(item.id), title: "\(item.profile.name) · \($0.family)") }
-                                                    }, style: style)
+                                                    }, showsLabel: true)
                         }
                     }
-                    rule
-                    VStack(alignment: .leading, spacing: 6) {
-                        instrumentLabel("Detected agent CLIs", style: style)
-                        Text(detected.isEmpty ? "No agent CLI detected" : detected.map(\.definition.name).joined(separator: ", "))
-                            .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-                    }
+                    WorkspaceButton(reading ? "Reading…" : "Choose Export…", action: choose).disabled(reading)
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            rule
-            HStack(spacing: 10) {
-                if let error = error ?? model.settingsError {
-                    Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert).lineLimit(2)
+                SheetSection("Detected agent CLIs") {
+                    SheetNote(detected.isEmpty ? "No agent CLI detected" : detected.map(\.definition.name).joined(separator: ", "))
                 }
-                Spacer()
-                Button("Continue") { finish(imports: imports.filter { selected.contains($0.id) }) }
-                    .keyboardShortcut(.defaultAction).disabled(reading)
             }
-            .padding(.horizontal, 16).frame(height: 44)
+        } foot: {
+            SheetStatus(error ?? model.settingsError, alert: true)
+            WorkspaceButton("Continue", role: .primary) { finish(imports: imports.filter { selected.contains($0.id) }) }
+                .keyboardShortcut(.defaultAction).disabled(reading)
         }
-        .foregroundStyle(style.ink).background(style.sidebar).frame(width: 620, height: 410)
-        .onExitCommand { if !reading { finish(imports: []) } }
     }
 
     private func choose() {
@@ -111,6 +84,4 @@ struct ForeloopSetupView: View {
             model.workspaceSheet = nil
         }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

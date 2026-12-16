@@ -85,7 +85,7 @@ struct PortraitDial: View {
                 SiloCornerTicks(color: style.collaborationFill, length: 11).padding(2)
             }
             AgentPortrait(portrait: agent.displayedPortrait, style: style, size: side * (style.layout == .silo ? 0.86 : 0.76),
-                          animated: animated, yaw: yaw, pitch: pitch)
+                          animated: animated, plate: false, yaw: yaw, pitch: pitch)
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)

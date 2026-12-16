@@ -50,26 +50,50 @@ extension PilotModel {
     @discardableResult
     private func presentQuitRecovery(problem: String?) -> Bool {
         guard let recovery = pendingQuitRecovery, !recovery.sessions.isEmpty else { return false }
-        let names = Dictionary(grouping: recovery.sessions, by: \.name).sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-            .map { name, panes in panes.count == 1 ? name : "\(name) (\(panes.count))" }
-        let summary = ListFormatter.localizedString(byJoining: names)
+        func names(_ sessions: [QuitRecovery.Session]) -> String {
+            ListFormatter.localizedString(byJoining: Dictionary(grouping: sessions, by: \.name)
+                .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+                .map { name, panes in panes.count == 1 ? name : "\(name) (\(panes.count))" })
+        }
         let shell: String = switch restoredShellPaneCount {
-        case 0: "No Shell panes were restored."
-        case 1: "One Shell pane reopened."
-        default: "\(restoredShellPaneCount) Shell panes reopened."
+        case 0: InterfaceLanguage.text("No Shell panes were restored.")
+        case 1: InterfaceLanguage.text("One Shell pane reopened.")
+        default: InterfaceLanguage.format("%@ Shell panes reopened.", String(restoredShellPaneCount))
         }
         let interrupted = recovery.sessions.contains { $0.interrupted == true }
-        let status = interrupted ? "Foreloop closed unexpectedly. Saved sessions include \(summary)." : "\(summary) ended when Foreloop quit."
-        let continuation = recovery.sessions.contains { !$0.mayContinue }
-            ? "Panes that shared an agent and folder start fresh."
-            : "Supported agents can continue the last conversation."
-        let message = problem ?? "\(status) \(shell) Restart opens the agents in their previous folders. \(continuation)"
-        var question = WorkspaceConfirmation(title: "Previous sessions", message: message,
-                                             confirmTitle: problem == nil ? "Restart Sessions" : "Retry",
+        let status = InterfaceLanguage.format(interrupted ? "Foreloop closed unexpectedly. Saved sessions include %@."
+                                                  : "%@ ended when Foreloop quit.", names(recovery.sessions))
+        // Each agent is named beside what its panes will show, so only those that start fresh say so.
+        let returns = Dictionary(grouping: recovery.sessions) { session in
+            switch returnAfterRestart(session) {
+            case .conversation: "Continue their own conversation: %@."
+            case .latest: "Continue the latest conversation in the folder: %@."
+            case .fresh: "Start fresh: %@."
+            }
+        }.sorted { $0.key < $1.key }.map { InterfaceLanguage.format($0, names($1)) }
+        let restart = InterfaceLanguage.text("Restart opens the agents in their previous folders.")
+        let message = problem ?? ([[status, shell, restart].joined(separator: " ")] + returns).joined(separator: "\n")
+        var question = WorkspaceConfirmation(title: InterfaceLanguage.text("Previous sessions"), message: message,
+                                             confirmTitle: InterfaceLanguage.text(problem == nil ? "Restart Sessions" : "Retry"),
                                              confirm: { [weak self] in self?.restartQuitRecovery() },
                                              cancel: { [weak self] in self?.dismissQuitRecovery() })
-        question.cancelTitle = "Dismiss"
+        question.cancelTitle = InterfaceLanguage.text("Dismiss")
         return ask(question)
+    }
+
+    /// What a saved pane will show, with the panes open now in mind. No conversation opens in two panes.
+    private func returnAfterRestart(_ session: QuitRecovery.Session) -> QuitRecovery.Session.Return {
+        let open = spaces.first { $0.id == session.spaceID }?.panes ?? []
+        switch session.returns {
+        case .conversation(let id):
+            return open.contains { conversations[$0.id]?.id == id } ? .fresh : session.returns
+        case .latest:
+            let occupied = open.contains { pane in
+                session.sharesDirectory(with: pane.directory) || pane.state.workingDirectory.map(session.sharesDirectory(with:)) == true
+            }
+            return occupied ? .fresh : .latest
+        case .fresh: return .fresh
+        }
     }
 
     func dismissQuitRecovery() {
@@ -79,11 +103,11 @@ extension PilotModel {
             try storeRecovery(terminalSettings.restoresWorkspace ? liveAgentInventory(includingStarting: true).0 : [], interrupted: true)
         } catch {
             pendingQuitRecovery = previous
-            var question = WorkspaceConfirmation(title: "Previous sessions",
-                                                 message: "Foreloop couldn’t clear the saved notice. It will appear the next time Foreloop opens.",
-                                                 confirmTitle: "Try Dismissing Again",
+            var question = WorkspaceConfirmation(title: InterfaceLanguage.text("Previous sessions"),
+                                                 message: InterfaceLanguage.text("Foreloop couldn’t clear the saved notice. It will appear the next time Foreloop opens."),
+                                                 confirmTitle: InterfaceLanguage.text("Try Dismissing Again"),
                                                  confirm: { [weak self] in self?.dismissQuitRecovery() })
-            question.cancelTitle = "Close"
+            question.cancelTitle = InterfaceLanguage.text("Close")
             ask(question)
         }
     }
@@ -112,12 +136,11 @@ extension PilotModel {
                                                                  searchPaths: CLIResolver.defaultSearchPaths()))
                 }
                 guard runtime.resolution.isInstalled else { continue }
-                let occupied = runtime.panes.contains { pane in
-                    session.sharesDirectory(with: pane.directory) || pane.state.workingDirectory.map(session.sharesDirectory(with:)) == true
-                }
+                let returns = returnAfterRestart(session)
                 launchPane(in: runtime, directory: folder.path, restoredID: session.id,
-                           extraArguments: occupied ? [] : session.continuationArguments)
+                           extraArguments: returns == .fresh ? [] : session.continuationArguments)
                 guard runtime.panes.contains(where: { $0.id == session.id }) else { continue }
+                if case .conversation(let id) = returns { expect(id, in: session.id) }
             }
             remaining.removeAll { $0.id == session.id }
             opened.insert(session.id)
@@ -136,13 +159,13 @@ extension PilotModel {
             try storeRecovery(live, interrupted: true)
         } catch {
             pendingQuitRecovery = recovery
-            presentQuitRecovery(problem: "Foreloop couldn’t save restart progress. Retry will keep panes that already opened.")
+            presentQuitRecovery(problem: InterfaceLanguage.text("Foreloop couldn’t save restart progress. Retry will keep panes that already opened."))
             return
         }
         if !remaining.isEmpty {
             let names = Set(remaining.map(\.name)).sorted()
             let summary = ListFormatter.localizedString(byJoining: names)
-            presentQuitRecovery(problem: "\(summary) couldn’t restart. Check that each CLI is installed and its previous folder is available, then retry.")
+            presentQuitRecovery(problem: InterfaceLanguage.format("%@ couldn’t restart. Check that each CLI is installed and its previous folder is available, then retry.", summary))
         }
     }
 }

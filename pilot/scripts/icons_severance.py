@@ -1462,6 +1462,59 @@ def sev_local_call(mode: str) -> PixelCanvas:
     return c
 
 
+def sev_speaker(c: PixelCanvas, mode: str):
+    """A stepped loudspeaker: the driver box and its flared cone."""
+    horn = [(3, 12), (8, 12), (15, 5), (15, 27), (8, 20), (3, 20)]
+    c.poly_fill(horn, 3)
+    if mode != "solid":
+        c.poly_fill([(5, 14), (9, 14), (13, 10), (13, 22), (9, 18), (5, 18)], 0)
+        if mode == "duotone":
+            c.poly_fill([(5, 14), (9, 14), (13, 10), (13, 22), (9, 18), (5, 18)], 2, "50")
+
+
+def sev_sound_on(mode: str) -> PixelCanvas:
+    c = PixelCanvas()
+    sev_speaker(c, mode)
+    for radius in (6, 12):
+        level = 2 if mode == "duotone" and radius == 12 else 3
+        c.arc_stroke(15, 16, radius, -50, 50, val=level, thickness=3 if mode == "solid" else 2)
+    return c
+
+
+def sev_sound_off(mode: str) -> PixelCanvas:
+    c = PixelCanvas()
+    sev_speaker(c, mode)
+    for step in range(10):
+        for x in (19 + step, 28 - step):
+            c.fill_rect(x, 11 + step, 3 if mode == "solid" else 2, 2)
+    return c
+
+
+def sev_mic(mode: str) -> PixelCanvas:
+    """A desk microphone: capsule, yoke and foot."""
+    c = PixelCanvas()
+    c.arc_stroke(15.5, 15, 10, 0, 180, val=3, thickness=3 if mode == "solid" else 2)
+    c.fill_rect(15, 24, 2, 4)
+    c.fill_rect(10, 27, 12, 2)
+    c.rrect_fill(11, 3, 10, 17, 4, 3)
+    if mode != "solid":
+        c.rrect_fill(13, 5, 6, 13, 2, 0)
+        if mode == "duotone":
+            c.rrect_fill(13, 5, 6, 13, 2, 2, "50")
+    return c
+
+
+def sev_mic_off(mode: str) -> PixelCanvas:
+    """The same microphone struck through, with a dark column either side of the stroke."""
+    c = sev_mic(mode)
+    for step in range(26):
+        x, y = 3 + step, 3 + step
+        c.fill_rect(x - 3, y, 3, 1, 0)
+        c.fill_rect(x + 3, y, 3, 1, 0)
+        c.fill_rect(x, y, 3, 1, 3)
+    return c
+
+
 BUILDERS = {
     "code-2": sev_terminal,
     "bot": sev_bot,
@@ -1515,6 +1568,10 @@ BUILDERS = {
     "channels": sev_channel_sign,
     "agent-activity": sev_subagents,
     "local-call": sev_local_call,
+    "volume-2": sev_sound_on,
+    "volume-x": sev_sound_off,
+    "mic": sev_mic,
+    "mic-off": sev_mic_off,
 }
 
 

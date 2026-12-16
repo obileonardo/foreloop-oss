@@ -137,13 +137,20 @@ struct SiloProbe {
         // 5. Explore Agents and a confirmation
         model.showExploreAgents()
         try await settle(450)
-        guard model.openWindows.contains(.exploreAgents) || model.workspaceSheet == .exploreAgents else { throw failure("Explore Agents did not open.") }
+        guard model.openWindows.contains(.exploreAgents) else { throw failure("Explore Agents did not open.") }
         try await capture(window, "silo-explore-agents")
         report.append("silo-explore-agents | shown")
         model.closeFloatingWindow(.exploreAgents)
         model.workspaceSheet = nil
         try await settle(250)
 
+        // An idle Shell closes without a question, so give this one something to end.
+        model.selectTab(secondTab)
+        try await settle(300)
+        guard let shell = model.activeSpace.terminalState, shell.paste(text: "/bin/sleep 90"), shell.sendKey(.enter) else {
+            throw failure("Cannot start a command in the second tab.")
+        }
+        try await settle(500)
         for name in ["silo-confirmation"] {
             model.closeTab(secondTab)
             try await settle(400)

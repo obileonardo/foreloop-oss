@@ -17,6 +17,16 @@ struct LocalCallProbe {
         throw Failure(reason)
     }
 
+    /// The shared screen's own scroll view: the one as wide as the guest's window inside its margins.
+    private func sharedScreen(in view: NSView?) -> NSScrollView? {
+        guard let view, let width = model.windowSizes[.joinCall]?.width else { return nil }
+        if let scroll = view as? NSScrollView {
+            return abs(scroll.frame.width - (width - 2 * model.workspaceStyle.gaps.group)) < 2 ? scroll : nil
+        }
+        for child in view.subviews { if let scroll = sharedScreen(in: child) { return scroll } }
+        return nil
+    }
+
     func run(capture: (NSWindow, String) throws -> Void) async throws {
         let windows = model.calls
         let host = windows.host, guest = windows.guest
@@ -25,21 +35,25 @@ struct LocalCallProbe {
         guest.fixtureAudio = { _, bytes in receivedGuest.append(bytes) }
         host.microphonePermission = { false }
         guest.microphonePermission = { true }
-        defer { windows.guestWindow?.close(); windows.hostWindow?.close() }
+        defer {
+            host.end(); guest.end()
+            model.closeFloatingWindow(.joinCall); model.closeFloatingWindow(.call)
+        }
         model.selectLayout(.workstation)
         model.selectLook(.paperStudio)
         guard let menu = NSApp.mainMenu?.item(withTitle: InterfaceLanguage.text("Workspace"))?.submenu else {
             throw Failure("Missing Workspace menu")
         }
-        for label in ["Local Call", "Join Local Call"] {
+        for label in ["Join Local Call", "Local Call"] {
             guard let item = menu.item(withTitle: InterfaceLanguage.text(label) + "…"), item.isEnabled else {
                 throw Failure("Missing local call item")
             }
             menu.performActionForItem(at: menu.index(of: item))
         }
-        guard let left = windows.hostWindow, let right = windows.guestWindow else { throw Failure("Call windows did not open") }
+        guard model.openWindows == [.joinCall, .call], model.terminalIsFree,
+              let window = model.activeSpace.terminalState?.attachedPlatformView?.window else { throw Failure("Calls did not open inside the window") }
         try await Task.sleep(for: .milliseconds(400))
-        try capture(left, "call-start")
+        try capture(window, "call-start")
         host.start("Ari")
         try await wait("No disposable loopback invite") { host.invite != nil }
         guard let one = host.invite else { throw Failure("No invite") }
@@ -47,6 +61,9 @@ struct LocalCallProbe {
         try await wait("First request did not reach the host") { host.phase == .admission && guest.phase == .awaitingHost }
         host.end()
         try await wait("Rejection did not close the guest") { guest.phase == .idle }
+        guard guest.notice == InterfaceLanguage.text("The host declined your request") else { throw Failure("A declined guest read: \(guest.notice ?? "nothing")") }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(window, "call-declined")
         guest.start("Sam", joining: one)
         try await wait("Expired invitation was reusable") { guest.phase == .idle }
         host.start("Ari")
@@ -56,14 +73,26 @@ struct LocalCallProbe {
         try await wait("Missing explicit admission") { host.phase == .admission && guest.phase == .awaitingHost }
         guard guest.screen == nil, !guest.speaking, !host.speaking, host.other == "Sam" else { throw Failure("Early media") }
         try await Task.sleep(for: .milliseconds(300))
-        try capture(left, "call-admission")
+        try capture(window, "call-admission")
         host.admit()
         try await wait("Guest did not connect") { guest.phase == .connected }
         await host.unmute()
-        guard !host.speaking, host.notice != nil else { throw Failure("Denied microphone became active") }
+        guard !host.speaking, host.microphoneRefused else { throw Failure("Denied microphone became active") }
+        try await Task.sleep(for: .milliseconds(300))
+        await ProbeControls.exposeNativeHierarchy()
+        _ = try await ProbeControls(window: window).element("call.microphone.settings")
+        try capture(window, "call-microphone-refused")
         host.microphonePermission = { true }
         await host.unmute()
         await guest.unmute()
+        // Silence through this Mac's real output. Changing the device itself is left to a person with headphones.
+        let sound = CallSound()
+        for _ in 0..<8 {
+            try sound.play(rate: 48_000, data: Data(count: 1_920))
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await wait("The real output did not play") { sound.scheduled == 0 }
+        sound.silence()
         try await wait("Missing unmute indicator") { guest.peerMic && host.peerMic }
 
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1),
@@ -94,15 +123,33 @@ struct LocalCallProbe {
         guard let preview = host.preview, preview.contains("Ready for review"), !preview.contains("local-sample"),
               guest.screen == nil else { throw Failure("No safe preview or guest saw preview early") }
         try await Task.sleep(for: .milliseconds(400))
-        try capture(left, "call-preview")
+        try capture(window, "call-preview")
         host.share(model)
         try await wait("Guest did not receive the approved snapshot") { guest.screen == preview }
         try await Task.sleep(for: .milliseconds(400))
-        try capture(right, "call-viewer")
+        try capture(window, "call-viewer")
         guard terminal.paste(text: "printf 'Tests passed\\n'"), terminal.sendKey(.enter) else { throw Failure("Live update") }
         try await wait("No live update") { guest.screen?.contains("Tests passed") == true }
+        // A full screen of wide output: the guest has to see the last line and both ends of it.
+        guard terminal.paste(text: "for i in $(seq 1 60); do printf '%03d %0110d end\\n' $i 0; done; printf 'Newest line\\n'"),
+              terminal.sendKey(.enter) else { throw Failure("No wide output") }
+        try await wait("No full screen on the guest side") { guest.screen?.contains("Newest line") == true && guest.screen?.contains("060 ") == true }
+        try await Task.sleep(for: .milliseconds(600))
+        try capture(window, "call-viewer-full")
+        guard let opened = model.windowSizes[.joinCall], opened.width > 800 else { throw Failure("The guest window did not grow for the pane") }
+        guard let text = sharedScreen(in: window.contentView) else { throw Failure("No shared screen") }
+        guard text.documentVisibleRect.maxY >= (text.documentView?.frame.height ?? 0) - 2 else { throw Failure("The newest line is out of view") }
+        guard (text.documentView?.frame.width ?? .infinity) <= text.contentSize.width + 1 else { throw Failure("The shared screen is wider than its window") }
+        model.windowSizes[.joinCall] = CGSize(width: 1000, height: 600)
+        try await Task.sleep(for: .milliseconds(600))
+        guard terminal.paste(text: "printf 'After growing\\n'"), terminal.sendKey(.enter) else { throw Failure("The guest window did not grow") }
+        try await wait("No update after growing") { guest.screen?.contains("After growing") == true }
+        try await Task.sleep(for: .milliseconds(600))
+        guard model.windowSizes[.joinCall]?.width == 1000 else { throw Failure("New output took the window back to its first size") }
+        try capture(window, "call-viewer-large")
         host.stopCast()
         try await wait("Explicit stop kept the guest screen") { guest.screen == nil }
+        try await wait("The guest window kept its wide size after sharing") { model.windowSizes[.joinCall].map { $0.width < 600 } == true }
         host.prepareCast(model)
         host.share(model)
         try await wait("Second share failed") { guest.screen != nil }
@@ -119,8 +166,14 @@ struct LocalCallProbe {
         }
         host.share(model)
         guard !host.casting, guest.screen == nil, host.notice != nil else { throw Failure("Stale preview accepted") }
-        right.close()
-        try await wait("Closing viewer did not disconnect") { guest.phase == .idle && host.phase == .idle }
+        model.closeFloatingWindow(.joinCall)
+        model.closeFloatingWindow(.call)
+        guard guest.phase == .connected, host.phase == .connected else { throw Failure("Closing a window ended a call under way") }
+        try await Task.sleep(for: .milliseconds(600))
+        try capture(window, "call-strip")
+        guest.end()
+        try await wait("Leaving did not disconnect") { guest.phase == .idle && host.phase == .idle }
+        windows.show(model)
         host.start("Ari")
         try await wait("Missing final invite") { host.invite != nil }
         guard let last = host.invite else { throw Failure("No final invite") }
@@ -129,14 +182,19 @@ struct LocalCallProbe {
         try await wait("No final admission") { host.phase == .admission }
         host.admit()
         try await wait("No final connection") { guest.phase == .connected }
-        left.close()
-        try await wait("Closing host did not disconnect") { guest.phase == .idle && host.phase == .idle }
+        host.end()
+        try await wait("Ending the call did not disconnect") { guest.phase == .idle && host.phase == .idle }
+        guard guest.notice == InterfaceLanguage.text("Call disconnected") else { throw Failure("A host who left read: \(guest.notice ?? "nothing")") }
+        host.start("Ari")
+        try await wait("No invite to give up") { host.invite != nil }
+        model.closeFloatingWindow(.call)
+        guard host.phase == .idle else { throw Failure("Closing the window left an open invitation") }
         try """
-        Test-only local call, two native windows. Decline, expired invite and fresh admission passed.
+        Test-only local call, in two of the app's own windows. Decline, expired invite and fresh admission passed.
         Both muted at entry. Injected denial, unmute, bidirectional 48 kHz PCM, decoding and mute passed.
-        No physical audio capture or playback. No microphone permission request.
+        Silence played through the real output. No audio capture and no microphone permission request.
         PTY preview stayed local. Fixture token redacted. Host-only sharing, live update, explicit stop,
-        rapid Space change, stale preview refusal, host close and viewer close passed.
+        rapid Space change, stale preview refusal, closed windows on a running call, leaving and ending passed.
         """.write(to: directory.appendingPathComponent("call-report.txt"), atomically: true, encoding: .utf8)
     }
 }

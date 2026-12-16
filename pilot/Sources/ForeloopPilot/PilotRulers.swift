@@ -103,10 +103,10 @@ private struct PilotRulerLines: View {
         let mist = style.mist
         let bracket = style.bracket
         let secondary = style.secondary
-        let signal = style.focus
+        let signal = style.signal
         let left = PilotRuledTerminal.leftRuler
         let topRuler = PilotRuledTerminal.topRuler
-        Canvas { context, size in
+        EdgeCanvas(depth: { _ in EdgeInsets(top: topRuler + 2, leading: left + 2, bottom: 0, trailing: 0) }) { context, size in
             func crisp(_ value: CGFloat) -> CGFloat { value.rounded() + 0.5 }
             guard let grid else { return }
 
@@ -123,7 +123,7 @@ private struct PilotRulerLines: View {
                 guard y <= topRuler + well.height + 0.5 else { break }
                 let major = row.isMultiple(of: 10)
                 let mid = row.isMultiple(of: 5)
-                let length: CGFloat = major ? 9 : mid ? 5.5 : 2.5
+                let length: CGFloat = major ? 6 : mid ? 4 : 2
                 var tick = Path()
                 let offset = bow(y - topRuler)
                 tick.move(to: CGPoint(x: left - 1 - offset, y: y))
@@ -131,7 +131,7 @@ private struct PilotRulerLines: View {
                 context.stroke(tick, with: .color(mid ? mist : bracket), lineWidth: 1)
                 if row > 0, row.isMultiple(of: 10) {
                     context.draw(Text(verbatim: "\(row)").font(PilotType.value(10, weight: .regular))
-                        .foregroundStyle(secondary), at: CGPoint(x: (left - 12 - offset).rounded(), y: y.rounded()), anchor: .trailing)
+                        .foregroundStyle(secondary), at: CGPoint(x: (left - 9 - offset).rounded(), y: y.rounded()), anchor: .trailing)
                 }
             }
             // Where the grid ends vertically: a matching diamond beside the row axis at the last row.
@@ -199,7 +199,7 @@ private struct PilotColumnScale: View {
         let endX = crisp(left + grid.originX + CGFloat(grid.columns) * grid.cellWidth)
         if endX <= left + width + 0.5 {
             context.fill(PilotDiamond.path(center: CGPoint(x: endX, y: topRuler - 5 - bow(endX)), width: 7, height: 8),
-                         with: .color(style.focus))
+                         with: .color(style.signal))
         }
     }
 }

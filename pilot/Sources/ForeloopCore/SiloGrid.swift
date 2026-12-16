@@ -162,6 +162,7 @@ public enum SiloTileState: Equatable, Sendable {
     case running(tabs: Int)
     case starting
     case idle
+    case ended(PaneOutcome)
     case installing
     case unavailable
     case waiting(String)
@@ -175,10 +176,11 @@ public enum SiloTileState: Equatable, Sendable {
     /// The state from what Foreloop knows about the Space. Something waiting on the person comes first, then a
     /// failure, then an install in progress, then the session itself.
     public static func resolve(installed: Bool, installing: Bool, tabs: Int, open: Bool, waiting: String?,
-                               failure: String?) -> SiloTileState {
+                               failure: String?, ended: PaneOutcome? = nil) -> SiloTileState {
         if let waiting { return .waiting(waiting) }
         if let failure { return .failed(failure) }
         if installing { return .installing }
+        if let ended { return .ended(ended) }
         if tabs > 0 { return open ? .running(tabs: tabs) : .starting }
         return installed ? .idle : .unavailable
     }
@@ -187,7 +189,7 @@ public enum SiloTileState: Equatable, Sendable {
         switch self {
         case .waiting: .dashed
         case .unavailable, .installing: .dotted
-        case .running, .starting, .idle, .failed: .solid
+        case .running, .starting, .idle, .ended, .failed: .solid
         }
     }
 
@@ -196,7 +198,7 @@ public enum SiloTileState: Equatable, Sendable {
         case .waiting: .clock
         case .failed: .alert
         case .unavailable, .installing: .download
-        case .running, .starting, .idle: nil
+        case .running, .starting, .idle, .ended: nil
         }
     }
 
@@ -210,6 +212,7 @@ public enum SiloTileState: Equatable, Sendable {
         case .running(let tabs): "Running · \(tabs) \(tabs == 1 ? "tab" : "tabs")"
         case .starting: "Starting"
         case .idle: "Not started"
+        case .ended(let outcome): outcome.word
         case .installing: "Installing"
         case .unavailable: "Not installed"
         case .waiting(let reason): "Waiting · \(reason)"
@@ -223,6 +226,7 @@ public enum SiloTileState: Equatable, Sendable {
         case .running: "Running"
         case .starting: "Starting"
         case .idle: "Not started"
+        case .ended(let outcome): outcome.word
         case .installing: "Installing"
         case .unavailable: "Not installed"
         case .waiting: "Waiting"

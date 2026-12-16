@@ -1,4 +1,5 @@
 import AVFoundation
+import ForeloopCore
 @preconcurrency import Speech
 import SwiftUI
 
@@ -113,34 +114,29 @@ struct ChannelVoiceControls: View {
     let insert: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: Gap.close) {
             if let notice = dictation.notice {
                 Text(notice).foregroundStyle(style.alert)
             }
             if dictation.pending {
                 Text(verbatim: dictation.text.isEmpty ? InterfaceLanguage.text("Listening…") : dictation.text)
                     .lineLimit(2).truncationMode(.head)
-                Button(InterfaceLanguage.text("Discard")) { dictation.discard() }
+                WorkspaceButton("Discard", role: .quiet) { dictation.discard() }
                 if dictation.listening {
-                    Button(InterfaceLanguage.text("Stop")) { dictation.stop() }
+                    WorkspaceButton("Stop", icon: .stop) { dictation.stop() }
                 } else {
-                    Button(InterfaceLanguage.text("Insert draft")) {
+                    WorkspaceButton("Insert Draft") {
                         insert(dictation.text)
                         dictation.discard()
                     }
                     .accessibilityIdentifier("channel.insert-speech")
                 }
             } else {
-                Button { dictation.start() } label: {
-                    HStack(spacing: 6) {
-                        CapsaGlyph(icon: .activity, style: style.look.icons, size: 14).accessibilityHidden(true)
-                        Text(InterfaceLanguage.text("Dictate"))
-                    }
-                }
-                .help(InterfaceLanguage.text("On-device dictation for up to one minute"))
-                .accessibilityIdentifier("channel.dictate")
+                // The microphone is the usual sign for speaking instead of typing.
+                WorkspaceIconButton(icon: .mic, label: "Dictate on this Mac, for up to one minute") { dictation.start() }
+                    .accessibilityIdentifier("channel.dictate")
             }
         }
-        .font(style.uiFont(size: 12))
+        .font(style.uiFont(.text))
     }
 }

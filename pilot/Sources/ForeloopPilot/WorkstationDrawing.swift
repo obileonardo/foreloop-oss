@@ -13,7 +13,11 @@ struct WorkstationDrawing: View {
     private var instruments: Bool { model.showSidebar && !model.showThemeInspector }
 
     var body: some View {
-        VStack(spacing: compact ? 12 : 18) {
+        VStack(spacing: Gap.close) {
+            WorkstationHeader(model: model, space: model.activeSpace, style: style)
+                .id(model.activeSpaceID)
+                .padding(.leading, gutter)
+            VStack(spacing: compact ? 12 : 18) {
             HStack(alignment: .top, spacing: compact ? 16 : 22) {
                 VStack(spacing: compact ? 7 : 10) {
                     Color.clear
@@ -28,10 +32,6 @@ struct WorkstationDrawing: View {
                             .accessibilityHidden(true)
                             .offset(x: compact ? -2 : -4)
                         VStack(spacing: 0) {
-                            if model.spacePair == nil || model.showSpaceOverview {
-                                TerminalSessionBar(space: model.activeSpace, projectPath: model.activeProjectPath, style: style)
-                                Rectangle().fill(style.panelHairline).frame(height: 1)
-                            }
                             TerminalWell(model: model, style: style)
                                 .padding(1)
                             if !instruments { CompactMeters(model: model, style: style) }
@@ -47,12 +47,47 @@ struct WorkstationDrawing: View {
             }
             SpaceDeck(model: model, style: style, compact: compact)
                 .padding(.leading, gutter)
+            }
+            .pageSlot(covered: model.page != nil, leading: gutter)
         }
-        .padding(.top, compact ? (model.look.compactTitleBar == true ? 16 : 9) : 18)
+        .padding(.top, compact ? (model.look.compactTitleBar == true ? Gap.inside : Gap.close) : Gap.inside)
         .padding(.bottom, compact ? 12 : 16)
         .padding(.leading, compact ? 12 : 22)
         .padding(.trailing, compact ? 15 : 26)
         .background { DrawingPaper(style: style) }
+    }
+}
+
+/// The sheet's title line: the Space and where it works, the keys, and the session's state. It runs the full width of
+/// the drawing, over the terminal, the instruments and any page.
+private struct WorkstationHeader: View {
+    @ObservedObject var model: PilotModel
+    @ObservedObject var space: SpaceRuntime
+    let style: WorkspaceStyle
+
+    private var browsing: Bool { model.page != nil }
+
+    var body: some View {
+        HeaderRow(gap: Gap.inside) {
+            if browsing {
+                TerminalKey(model: model, showsSpace: true).padding(.leading, Gap.close).fixedSize()
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    TerminalSessionBar(space: space, projectPath: model.activeProjectPath, style: style).fixedSize()
+                    TerminalSessionBar(space: space, projectPath: model.activeProjectPath, style: style, showsPath: false).fixedSize()
+                    TerminalSessionBar(space: space, projectPath: model.activeProjectPath, style: style, showsPath: false).frame(width: 168)
+                }
+            }
+            HeaderKeys(model: model)
+            SessionStatus(status: space.terminalStatus).padding(.trailing, Gap.inside)
+        }
+        .frame(height: Height.bar)
+        .background(style.drawingSurface)
+        .overlay { Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule).allowsHitTesting(false) }
+        .overlay(alignment: .bottom) {
+            // The title line's heavier edge, as a drawing's border is ruled.
+            Rectangle().fill(style.mist).frame(height: LineWeight.strong).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 
@@ -66,7 +101,7 @@ struct DrawingFrame: View {
     var active = true
 
     var body: some View {
-        Canvas { context, size in
+        EdgeCanvas(depth: { _ in EdgeInsets(top: 17, leading: 2, bottom: 17, trailing: 2) }) { context, size in
             let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
             context.stroke(Path(bounds), with: .color(style.bracket.opacity(0.72)), lineWidth: 1)
             let length: CGFloat = 15

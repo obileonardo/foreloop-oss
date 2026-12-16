@@ -6,7 +6,7 @@ extension PilotModel {
     func quitInventory() -> (agents: [QuitRecovery.Session], jobs: Int) {
         let census = QuitProcessCensus()
         let (agents, livePIDs) = liveAgentInventory()
-        return (agents, census.busyShellCount(excluding: livePIDs))
+        return (agents, census.busyShells(excluding: livePIDs).count)
     }
 
     func liveAgentInventory(includingStarting: Bool = false) -> ([QuitRecovery.Session], Set<pid_t>) {
@@ -22,7 +22,9 @@ extension PilotModel {
                     path.hasPrefix("/") && !SafetyGuards.isExcludedPath(path)
                         && path.rangeOfCharacter(from: .controlCharacters) == nil ? path : nil
                 } ?? pane.directory
-                agents.append(.init(id: pane.id, spaceID: runtime.id, name: runtime.definition.name, directory: directory))
+                let conversation = conversations[pane.id]
+                agents.append(.init(id: pane.id, spaceID: runtime.id, name: runtime.definition.name, directory: directory,
+                                    conversation: conversation?.id, startsFresh: conversation?.isEmpty == true))
             }
         }
         return (agents, livePIDs)
@@ -63,14 +65,14 @@ extension PilotAppDelegate {
         let groups = Dictionary(grouping: inventory.agents, by: \.name)
         var names = groups.keys.sorted().map { name in
             let count = groups[name]?.count ?? 1
-            return count == 1 ? name : "\(name) (\(count) sessions)"
+            return count == 1 ? name : InterfaceLanguage.format("%@ (%@ sessions)", name, String(count))
         }
-        if inventory.jobs > 0 { names.append(inventory.jobs == 1 ? "one Shell job" : "\(inventory.jobs) Shell jobs") }
-        if channels.running > 0 { names.append(channels.running == 1 ? "one active Channel run" : "\(channels.running) active Channel runs") }
-        if channels.waiting > 0 { names.append(channels.waiting == 1 ? "one waiting Channel run" : "\(channels.waiting) waiting Channel runs") }
+        if inventory.jobs > 0 { names.append(inventory.jobs == 1 ? InterfaceLanguage.text("one Shell job") : InterfaceLanguage.format("%@ Shell jobs", String(inventory.jobs))) }
+        if channels.running > 0 { names.append(channels.running == 1 ? InterfaceLanguage.text("one active Channel run") : InterfaceLanguage.format("%@ active Channel runs", String(channels.running))) }
+        if channels.waiting > 0 { names.append(channels.waiting == 1 ? InterfaceLanguage.text("one waiting Channel run") : InterfaceLanguage.format("%@ waiting Channel runs", String(channels.waiting))) }
         let list = ListFormatter.localizedString(byJoining: names)
         let previous = model.confirmation
-        let question = WorkspaceConfirmation(title: "Quit Foreloop?", message: "Quitting will end \(list).", confirmTitle: "Quit",
+        let question = WorkspaceConfirmation(title: "Quit Foreloop?", message: InterfaceLanguage.format("Quitting will end %@.", list), confirmTitle: "Quit",
                                              confirm: { [weak self] in
             guard let self else { return }
             quitQuestionOpen = false

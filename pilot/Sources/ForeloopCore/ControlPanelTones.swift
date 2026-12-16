@@ -45,17 +45,17 @@ public struct ControlPanelTones: Equatable, Sendable {
     public static func tones(for preset: LookPreset) -> ControlPanelTones {
         switch preset {
         case .midnightGlass:
-            // Sable + Siemens cobalt depth on deep obsidian; bracket stays above 3:1 on washed backdrop and panel.
+            // Sable + Siemens cobalt depth on deep obsidian (D-017); every blue sits on the same cobalt hue.
             ControlPanelTones(
                 backdropTop: "#111520", backdropBottom: "#0C0D10",
                 wash: "#1E3A8A", washOpacity: 0.28,
                 secondaryWash: "#151D53", secondaryWashOpacity: 0.24,
                 panel: "#0D0F18", panelOpacity: 0.84,
-                mist: "#6FA6CE", bracket: "#5A85A6",
-                panelBorder: "#6FA6CE", panelBorderOpacity: 0.16,
-                glassRim: "#6FA6CE", glassRimOpacity: 0.26,
+                mist: "#82A5F2", bracket: "#5B82E8",
+                panelBorder: "#5B82E8", panelBorderOpacity: 0.18,
+                glassRim: "#82A5F2", glassRimOpacity: 0.24,
                 chipFill: "#161A26", chipFillOpacity: 0.88,
-                chipBorder: "#6FA6CE", chipBorderOpacity: 0.18,
+                chipBorder: "#5B82E8", chipBorderOpacity: 0.22,
                 chipHighlight: "#DCE8F7", chipHighlightOpacity: 0.10,
                 wellGlow: "#151D53", wellGlowOpacity: 0.42,
                 keyActiveTop: "#2A44C0", keyActiveBottom: "#151D53",

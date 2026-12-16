@@ -5,62 +5,54 @@ import SwiftUI
 
 struct ShortcutSettings: View {
     @ObservedObject var model: PilotModel
-    var style: WorkspaceStyle? = nil
     @State private var recording: WorkspaceCommand?
     @State private var keyMonitor: Any?
     @State private var error: String?
+    @Environment(\.workspaceStyle) private var style
 
-    private var activeStyle: WorkspaceStyle { style ?? model.workspaceStyle }
+    private static let key: CGFloat = 136
+
+    /// The keys in the order people look for them.
+    private static let groups: [(name: String, commands: [WorkspaceCommand])] = {
+        let named: [(String, [WorkspaceCommand])] = [
+            ("Pages", [.agents, .channels, .work, .activity]),
+            ("Spaces", [.spaceOverview, .spaceBeside, .previousSpace, .nextSpace] + WorkspaceCommand.spaceCommands),
+            ("Tabs and panes", [.newTab, .previousTab, .nextTab, .splitRight, .splitBelow, .closePane]),
+            ("Find", [.find, .findNext, .findPrevious, .history, .search, .projects, .openFolder]),
+        ]
+        let rest = WorkspaceCommand.allCases.filter { command in !named.contains { $0.1.contains(command) } }
+        return named + [("Windows", rest)]
+    }()
 
     var body: some View {
-        let s = activeStyle
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(WorkspaceCommand.allCases.enumerated()), id: \.element.id) { index, command in
-                HStack(spacing: 10) {
-                    Text(s.onCRT ? command.title.uppercased() : command.title)
-                        .font(s.onCRT ? SeveranceFace.font(12) : s.uiFont(size: 12.5, weight: .medium))
-                        .foregroundStyle(s.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if model.terminalSettings.shortcuts?[command.rawValue] != nil {
-                        Button(InterfaceLanguage.text("Reset")) { update(nil, command: command) }
-                            .buttonStyle(.plain)
-                            .font(s.uiFont(size: 11, weight: .medium))
-                            .foregroundStyle(s.secondary)
-                            .padding(.horizontal, 6)
-                            .frame(height: 22)
-                            .overlay(RoundedRectangle(cornerRadius: s.controlRadius).strokeBorder(s.border, lineWidth: 1))
-                            .accessibilityLabel("Reset \(command.title) shortcut")
+        if let error { WorkspaceNotice(text: error, icon: .alert, alert: true, onClose: { self.error = nil }) { EmptyView() } }
+        ForEach(Self.groups, id: \.name) { group in
+            SettingsGroup(group.name) { ForEach(group.commands) { row($0) } }
+        }
+        .onDisappear(perform: stopRecording)
+    }
+
+    private func row(_ command: WorkspaceCommand) -> some View {
+        let binding = model.shortcut(command)
+        let pressing = recording == command
+        return SettingRow(command.title) {
+            HStack(spacing: Gap.close) {
+                if model.terminalSettings.shortcuts?[command.rawValue] != nil {
+                    WorkspaceButton("Reset", role: .quiet) {
+                        update(nil, command: command)
+                        InterfaceSounds.shared.play(.back)
                     }
-                    let binding = model.shortcut(command)
-                    Button(recording == command ? "Press Shortcut…" : (binding.isValid ? binding.label : "Set shortcut")) {
-                        startRecording(command)
-                    }
-                    .buttonStyle(.plain)
-                    .font(s.monoFont(size: 11.5, weight: .semibold))
-                    .foregroundStyle(recording == command ? s.accentInk : s.ink)
-                    .padding(.horizontal, 9)
-                    .frame(minWidth: 78, minHeight: 24, alignment: .center)
-                    .background(recording == command ? s.accent : s.elevated, in: .rect(cornerRadius: s.controlRadius))
-                    .overlay(RoundedRectangle(cornerRadius: s.controlRadius).strokeBorder(recording == command ? s.focus : s.border, lineWidth: 1))
-                    .accessibilityLabel("Change \(command.title) shortcut")
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                if index < WorkspaceCommand.allCases.count - 1 {
-                    Rectangle().fill(s.border.opacity(0.6)).frame(height: 1)
+                WorkspaceButton(pressing ? "Press Shortcut…" : binding.isValid ? binding.label : "Set Shortcut",
+                                selected: pressing, fills: true, spoken: "Shortcut") {
+                    startRecording(command)
+                    InterfaceSounds.shared.play(.shortcuts)
                 }
-            }
-            if let error {
-                Text(error)
-                    .font(s.uiFont(size: 11.5))
-                    .foregroundStyle(s.alert)
-                    .padding(10)
+                .accessibilityValue(pressing ? InterfaceLanguage.text("Press Shortcut…") : binding.isValid ? binding.label : "")
+                .help(InterfaceLanguage.text("Press to record another shortcut"))
+                .frame(width: Self.key)
             }
         }
-        .background(s.terminal.opacity(s.onCRT ? 0.62 : 0.85), in: .rect(cornerRadius: s.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: s.controlRadius).strokeBorder(s.border, lineWidth: 1))
-        .onDisappear(perform: stopRecording)
     }
 
     private func startRecording(_ command: WorkspaceCommand) {

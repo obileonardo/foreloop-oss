@@ -22,6 +22,8 @@ import Testing
     let wire = try #require(message.packet())
     #expect(CallMessage.length(wire.prefix(4)) == wire.count - 4)
     #expect(try JSONDecoder().decode(CallMessage.self, from: wire.dropFirst(4)) == message)
+    let declined = try #require(CallMessage.declined.packet())
+    #expect(try JSONDecoder().decode(CallMessage.self, from: declined.dropFirst(4)) == .declined)
     #expect(CallMessage.length(Data([255, 255, 255, 255])) == nil)
     #expect(CallMessage.length(Data(count: 4)) == nil)
     #expect(CallMessage.cast(String(repeating: "x", count: CallMessage.maximumFrame)).packet() == nil)
@@ -38,4 +40,13 @@ import Testing
     #expect(CallMessage.preview(rows, secure: true, atBottom: true) == nil)
     #expect(CallMessage.preview(rows, secure: false, atBottom: false) == nil)
     #expect(CallMessage.preview(["-----BEGIN PRIVATE KEY-----"], secure: false, atBottom: true) == nil)
+}
+
+@Test func aSharedPaneShowsItsWholeWidthDownToTheNewestLine() {
+    #expect(CallMessage.visibleRows("one\n\n  two \n   \n\n") == "one\n\n  two ")
+    #expect(CallMessage.visibleRows("\n \n").isEmpty)
+    // 126 letters at 7.2 points each, in the 516 points the call window used to leave.
+    let size = CallMessage.fontSize(12, lineWidth: 126 * 7.2, available: 516)
+    #expect(size < 12 && 126 * 7.2 * size / 12 <= 516)
+    #expect(CallMessage.fontSize(12, lineWidth: 300, available: 516) == 12)
 }

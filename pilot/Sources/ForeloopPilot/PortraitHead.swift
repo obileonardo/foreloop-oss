@@ -36,29 +36,47 @@ struct PortraitHead: View, Animatable {
     let portrait: AgentProfile.Portrait
     let style: WorkspaceStyle
     var openness: CGFloat
-    nonisolated var animatableData: CGFloat {
-        get { openness }
-        set { openness = newValue }
+    /// Where the eyes look, from one side to the other.
+    var glance: CGFloat = 0
+    /// Flat areas only, for a drawing that is cut into pixels afterwards.
+    var blocky = false
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(openness, glance) }
+        set { (openness, glance) = (newValue.first, newValue.second) }
     }
 
     var body: some View {
         Canvas { context, size in
             let side = min(size.width, size.height)
             context.scaleBy(x: side / 100, y: side / 100)
-            let pigment = portrait.tint.map(Color.init(hex:)) ?? style.collaborationFill
-            let dark = style.isDark ? style.collaborationInk : style.ink
-            let paper = style.isDark ? style.ink : style.elevated
-            let coat = pigment.portraitMix(with: dark, by: 0.17).portraitMix(with: paper, by: 0.12)
-            let drawing = HeadDrawing(context: context, ink: dark, paper: paper, coat: coat,
-                        shade: coat.portraitMix(with: dark, by: 0.58), light: coat.portraitMix(with: paper, by: 0.70),
-                        edge: dark.portraitMix(with: paper, by: 0.52),
-                        detail: side >= 44, eyes: portrait.eyes, openness: openness)
+            let paints = PortraitPaints(portrait, style)
+            let drawing = HeadDrawing(context: context, ink: paints.ink, paper: paints.paper, coat: paints.coat,
+                        shade: paints.shade, light: paints.light, hair: paints.hair, edge: paints.edge,
+                        detail: side >= 44 && !blocky, blocky: blocky, mood: portrait.eyes.mood, openness: openness, glance: glance)
             if let person = portrait.person { drawing.draw(person) } else { drawing.draw(portrait.shape) }
         }
     }
 }
 
-private extension Color {
+/// The seven paints of a flat head. Hair is lighter than the ground on a dark layout, or it would sink into it.
+struct PortraitPaints {
+    let ink, paper, coat, shade, light, hair, edge: Color
+    var all: [Color] { [ink, paper, coat, shade, light, hair] }
+
+    init(_ portrait: AgentProfile.Portrait, _ style: WorkspaceStyle) {
+        let pigment = portrait.pigment(style)
+        ink = style.isDark ? style.collaborationInk : style.ink
+        paper = style.isDark ? style.ink : style.elevated
+        coat = pigment.portraitMix(with: ink, by: 0.17).portraitMix(with: paper, by: 0.12)
+        shade = coat.portraitMix(with: ink, by: 0.58)
+        light = coat.portraitMix(with: paper, by: 0.70)
+        hair = style.isDark ? pigment.portraitMix(with: ink, by: 0.48) : ink.portraitMix(with: pigment, by: 0.14)
+        edge = ink.portraitMix(with: paper, by: 0.52)
+    }
+}
+
+extension Color {
     // The app also supports macOS 14, before Color.mix.
     func portraitMix(with other: Color, by fraction: Double) -> Color {
         let a = resolve(in: EnvironmentValues())
@@ -71,16 +89,19 @@ private extension Color {
 /// The drawings share a 100 pt artboard. Only the main outline gets a keyline.
 /// Keep the distinguishing marks wide enough to survive a 1x, 30 pt roster.
 private struct HeadDrawing {
-    let context: GraphicsContext
+    var context: GraphicsContext
     let ink: Color
     let paper: Color
     let coat: Color
     let shade: Color
     let light: Color
+    let hair: Color
     let edge: Color
     let detail: Bool
-    let eyes: AgentProfile.Portrait.Eyes
+    let blocky: Bool
+    let mood: PortraitMood
     let openness: CGFloat
+    let glance: CGFloat
 
     private var mirror: CGAffineTransform { CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 100, ty: 0) }
 
@@ -114,8 +135,8 @@ private struct HeadDrawing {
         if pair { shape.addPath(p, transform: mirror) }
         if outline {
             shape.closeSubpath()
-            context.stroke(shape, with: .color(edge), style: StrokeStyle(lineWidth: detail ? 3.6 : 5, lineJoin: .round))
-            context.stroke(shape, with: .color(ink), style: StrokeStyle(lineWidth: detail ? 2 : 3, lineJoin: .round))
+            if !blocky { context.stroke(shape, with: .color(edge), style: StrokeStyle(lineWidth: detail ? 3.6 : 5, lineJoin: .round)) }
+            context.stroke(shape, with: .color(ink), style: StrokeStyle(lineWidth: detail ? 2 : blocky ? 5 : 3, lineJoin: .round))
         }
         context.fill(shape, with: .color(color))
     }
@@ -126,30 +147,69 @@ private struct HeadDrawing {
         context.stroke(shape, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
 
-    private func gaze(x: CGFloat, y: CGFloat, radius r: CGFloat) {
-        for cx in [x, 100 - x] {
+    /// Both eyes, their lids and, where the face has room, their brows. `brow` is how far above the eye one sits.
+    private func gaze(x: CGFloat, y: CGFloat, radius: CGFloat, brow: CGFloat? = nil, lid: Color? = nil) {
+        let r = radius * (detail ? 1 : 1.12) * (mood.lids > 1 ? 1.2 : 1)
+        let width = detail ? 2.8 : 4.4
+        for side: CGFloat in [1, -1] {
+            let cx = side > 0 ? x : 100 - x
+            let centre = cx + glance * r * 0.5
             let h = max(0.09, openness)
-            if eyes == .arcs || h < 0.22 {
-                mark(path(cx - r, y + 1, .q(cx, y - h * r * 1.6, cx + r, y + 1)), ink, detail ? 3 : 4)
-                continue
+            if mood.shut || h < 0.22 {
+                let lift = mood.shut ? r * 1.9 : h * r * 1.6
+                mark(path(cx - r * 1.25, y + r * 0.55, .q(cx, y + r * 0.2 - lift, cx + r * 1.25, y + r * 0.55)), ink, width * 1.15)
+            } else {
+                // The lid hides the top of the eye. Frowning brings its inner end down.
+                let cut = y - r + 2 * r * max(0, 1 - mood.lids), slant = mood.frown * r * 0.5
+                let outer = CGPoint(x: cx - side * (r + 4), y: cut - slant), inner = CGPoint(x: cx + side * (r + 4), y: cut + slant)
+                var open = self
+                if mood.lids < 1 {
+                    open.context.clip(to: path(outer.x, outer.y, .to(inner.x, inner.y), .to(inner.x, y + r + 4), .to(outer.x, y + r + 4)))
+                }
+                let height = r * h
+                open.paint(oval(cx, y, r + 1.5, height + 1.5), paper)
+                open.paint(oval(centre, y, r * 0.94, height * 0.94), ink)
+                if mood.lids > 1 {
+                    open.paint(oval(centre, y, r * 0.66, height * 0.66), light)
+                    open.paint(oval(centre, y, r * 0.40, height * 0.40), ink)
+                }
+                if detail || mood.lids > 1 {
+                    open.paint(oval(centre - r * 0.28, y - height * 0.30, r * 0.22, r * 0.22 * h), paper)
+                }
+                if mood.lids < 1 {
+                    let reach = side * 2.4
+                    mark(path(outer.x + reach, outer.y + slant * 0.36, .to(inner.x - reach, inner.y - slant * 0.36)), ink, width)
+                }
             }
-            let height = r * (eyes == .bars ? 1.18 : 1) * h
-            let width = r * (eyes == .bars ? 0.71 : 1)
-            paint(oval(cx, y, width + 1.3, height + 1.3), paper)
-            paint(oval(cx, y, width, height), ink)
-            if eyes == .loops {
-                paint(oval(cx, y, width * 0.67, height * 0.67), light)
-                paint(oval(cx + 0.7, y + 0.6, width * 0.47, height * 0.47), ink)
+            // A coloured brow is part of the animal and stays at rest. A drawn one appears with the expression.
+            if let brow, mood.brow != 0 || (detail && lid != nil) {
+                let b = y - r - brow - mood.brow * 2.6, drop = mood.frown * 5
+                mark(path(cx - side * r * 1.35, b + 2 - drop * 0.35, .q(cx, b - 3 + drop * 0.35, cx + side * r * 1.15, b + drop)),
+                     lid ?? ink, width * 1.2)
             }
-            if detail { paint(oval(cx - width * 0.28, y - height * 0.34, r * 0.23, r * 0.23 * h), paper) }
+        }
+    }
+
+    /// An animal's mouth, below its nose.
+    private func lips(_ y: CGFloat, width w: CGFloat = 9) {
+        if mood.parted > 0.5 && mood.smile > 0.5 {
+            paint(path(50 - w, y, .q(50, y + 4, 50 + w, y), .q(50, y + 15, 50 - w, y)), ink)
+            if detail { paint(path(50 - w * 0.45, y + 6, .q(50, y + 3.6, 50 + w * 0.45, y + 6), .q(50, y + 10.5, 50 - w * 0.45, y + 6)), light) }
+        } else if mood.parted > 0.5 {
+            paint(oval(50, y + 4, detail ? 3.2 : 4, detail ? 3.7 : 4.6), ink)
+        } else if mood.frown > 0 {
+            mark(path(50 - w * 0.8, y + 3, .to(50 + w * 0.8, y + 3)), ink, detail ? 2.2 : 3.4)
+        } else {
+            mark(path(50, y, .to(50, y + 1), .q(46, y + 5, 50 - w * 0.9, y + 2)), ink, detail ? 2.1 : 3.2, pair: true)
         }
     }
 
     private func muzzle(_ y: CGFloat, width w: CGFloat) {
         paint(oval(50, y + 4, w, w * 0.77), light)
         paint(path(41, y, .c(40, y - 6, 60, y - 6, 59, y), .q(50, y + 12, 41, y)), ink)
-        mark(path(50, y + 4, .to(50, y + 8), .q(46, y + 12, 42, y + 9)), ink, 2.1, pair: true)
-        if detail { mark(path(45, y - 2, .q(47, y - 3, 50, y - 2.5)), paper.opacity(0.55), 1.4) }
+        mark(path(50, y + 4, .to(50, y + 8)), ink, 2.1)
+        lips(y + 8, width: w * 0.46)
+        if detail { mark(path(45, y - 2, .q(47, y - 3, 50, y - 2.5)), paper.portraitMix(with: ink, by: 0.45), 1.4) }
     }
 
     func draw(_ shape: AgentProfile.Portrait.Shape) {
@@ -173,8 +233,7 @@ private struct HeadDrawing {
         paint(path(50, 16, .c(74, 16, 87, 31, 87, 59), .c(86, 84, 14, 84, 13, 59),
                    .c(13, 31, 26, 16, 50, 16)), coat)
         paint(oval(31, 51, 12, 14), shade, pair: true)
-        mark(path(24, 35, .q(30, 30, 36, 33)), light, 4, pair: true)
-        gaze(x: 32, y: 51, radius: 6.5)
+        gaze(x: 32, y: 51, radius: 6.5, brow: 9, lid: light)
         muzzle(65, width: 22)
     }
 
@@ -184,7 +243,7 @@ private struct HeadDrawing {
         paint(path(9, 50, .q(15, 65, 32, 55), .q(50, 42, 68, 55), .q(85, 65, 91, 50),
                    .c(92, 105, 8, 105, 9, 50)), light)
         paint(path(16, 37, .q(24, 14, 57, 18), .q(28, 20, 16, 37)), light)
-        gaze(x: 29, y: 45, radius: 6)
+        gaze(x: 29, y: 45, radius: 6, brow: 5)
         muzzle(60, width: 19)
         mark(path(30, 64, .q(16, 62, 5, 65)), ink, 2.5, pair: true)
         mark(path(31, 70, .q(18, 71, 10, 77)), ink, 2.5, pair: true)
@@ -203,7 +262,7 @@ private struct HeadDrawing {
                    .q(72, 66, 56, 90), .q(50, 95, 44, 90), .q(28, 66, 5, 61)), paper)
         paint(path(21, 40, .q(34, 40, 43, 57), .to(46, 73), .q(35, 54, 21, 40)), shade, pair: true)
         paint(path(50, 29, .to(55, 49), .to(50, 74), .to(45, 49)), light)
-        gaze(x: 31, y: 50, radius: 5.7)
+        gaze(x: 31, y: 50, radius: 5.7, brow: 5)
         paint(path(40, 77, .q(50, 70, 60, 77), .q(50, 94, 40, 77)), ink)
     }
 
@@ -216,7 +275,7 @@ private struct HeadDrawing {
         paint(path(34, 25, .to(48, 44), .to(44, 23)), shade, pair: true)
         paint(path(11, 58, .to(32, 64), .to(25, 68), .to(44, 71), .to(36, 84)), paper, pair: true)
         paint(path(18, 42, .q(31, 39, 43, 51), .to(42, 63), .to(23, 56)), shade, pair: true)
-        gaze(x: 32, y: 52, radius: 6)
+        gaze(x: 32, y: 52, radius: 6, brow: 5)
         muzzle(69, width: 17)
         if detail { mark(path(34, 73, .to(12, 77)), ink, 1.4, pair: true) }
     }
@@ -241,9 +300,9 @@ private struct HeadDrawing {
         paint(path(31, 44, .c(16, 6, 27, -6, 39, 40)), shade, pair: true)
         paint(path(44, 39, .q(50, 38, 56, 39), .to(53, 66), .to(47, 66)), light)
         paint(oval(38, 78, 17, 13), light, pair: true)
-        gaze(x: 32, y: 62, radius: 6)
+        gaze(x: 32, y: 62, radius: 6, brow: 5)
         paint(path(43, 71, .q(50, 68, 57, 71), .q(50, 84, 43, 71)), ink)
-        mark(path(50, 76, .to(50, 80), .q(46, 85, 41, 81)), ink, 2, pair: true)
+        lips(80, width: 8)
         if detail { mark(path(33, 77, .to(13, 73)), shade, 1.6, pair: true) }
     }
 
@@ -268,7 +327,7 @@ private struct HeadDrawing {
         paint(path(23, 43, .c(11, 28, 31, 14, 37, 23), .q(50, 8, 63, 23), .c(69, 14, 89, 28, 77, 43),
                    .q(64, 55, 50, 41), .q(36, 55, 23, 43)), light)
         paint(path(40, 48, .to(44, 72), .to(31, 68)), shade, pair: true)
-        gaze(x: 36, y: 56, radius: 5.3)
+        gaze(x: 36, y: 56, radius: 5.3, brow: 4)
         muzzle(75, width: 15)
         if detail { mark(path(41, 31, .q(50, 22, 57, 31)), coat, 2.8) }
     }
@@ -299,14 +358,14 @@ private extension HeadDrawing {
         switch person {
         case .bob:
             paint(path(7, 82, .c(14, 60, -4, 8, 50, 8), .c(104, 8, 86, 60, 93, 82),
-                       .q(50, 95, 7, 82)), ink, outline: true)
+                       .q(50, 95, 7, 82)), hair, outline: true)
         case .curls, .beanie:
-            paint(oval(50, 44, 42, 36), ink, outline: true)
-            paint(oval(16, 57, 12, 14), ink, pair: true, outline: true)
+            paint(oval(50, 44, 42, 36), hair, outline: true)
+            paint(oval(16, 57, 12, 14), hair, pair: true, outline: true)
             paint(oval(21, 71, 12, 12), shade, pair: true, outline: true)
         case .bun:
-            paint(oval(50, 19, 21, 16), ink, outline: true)
-            mark(path(36, 17, .q(42, 6, 55, 9)), coat, 3)
+            paint(oval(50, 15, 14, 12), hair, outline: true)
+            mark(path(41, 14, .q(46, 6, 56, 9)), coat, 2.6)
             paint(oval(50, 49, 36, 32), shade, outline: true)
         default: break
         }
@@ -315,46 +374,56 @@ private extension HeadDrawing {
         if detail { paint(oval(50 - face - 2, 59, 3, 5), shade, pair: true) }
         paint(jaw, skin, outline: true)
         if detail {
-            context.fill(jaw, with: .radialGradient(Gradient(colors: [paper.opacity(0.16), .clear, ink.opacity(0.30)]),
+            context.fill(jaw, with: .radialGradient(Gradient(colors: [paper.opacity(Light.soft), .clear, ink.opacity(Light.low)]),
                                                      center: CGPoint(x: 39, y: 43), startRadius: 4, endRadius: 49))
-            paint(oval(31, 67, 7, 3.5), shade.opacity(0.22), pair: true)
+            paint(oval(31, 67, 7, 3.5), shade.opacity(Light.low), pair: true)
         }
         crown(person)
         let eyeY: CGFloat = soft ? 57 : 55
         let x: CGFloat = soft ? 33 : 35
-        let browY: CGFloat = eyeY - 12
-        if person == .wave || person == .beanie || person == .curls {
-            mark(path(x - 8, browY + 2, .q(x - 1, browY - 6, x + 6, browY - 4)), ink, 4)
-            mark(path(93 - x, browY, .q(100 - x, browY - 2, 108 - x, browY + 3)), ink, 3.6)
-        } else {
-            mark(path(x - 8, browY + 1, .q(x - 3, browY - 2, x + 6, browY)), ink, person == .bun ? 2.8 : 4.2, pair: true)
+        let glasses = person == .crop || person == .bob
+        let browY = eyeY - (glasses ? 17 : 12) - mood.brow * 4
+        let drop = mood.frown * 6
+        // One brow sits higher on an open, curious face. It comes down level when the person concentrates.
+        let cocked: CGFloat = mood.frown == 0 && (person == .wave || person == .beanie || person == .curls) ? 3 : 0
+        for side: CGFloat in [1, -1] {
+            func at(_ u: CGFloat) -> CGFloat { side > 0 ? u : 100 - u }
+            let b = browY - (side > 0 ? cocked : 0)
+            mark(path(at(x - 8), b + 2 - drop * 0.4, .q(at(x - 1), b - 4 + drop * 0.5, at(x + 6.5), b - 1 + drop)),
+                 ink, person == .bun ? 3 : detail ? 4 : 4.8)
         }
-        gaze(x: x, y: eyeY, radius: soft ? 6 : 5.1)
-        if person == .crop || person == .bob {
+        gaze(x: x, y: eyeY, radius: soft ? 6.2 : 5.5)
+        if glasses {
             let lens = person == .crop ? oval(x, eyeY, 12, 12)
                 : path(19, 49, .q(28, 47, 45, 53), .c(44, 71, 21, 71, 19, 49))
             mark(lens, ink, 3.3, pair: true)
             mark(path(x + 11, eyeY, .q(50, eyeY - 4, 89 - x, eyeY)), ink, 3)
         }
         // The planes of the nose have to read without extra strokes at 24 pt.
-        paint(path(50, eyeY - 1, .to(44, 67), .q(48, 71, 55, 67)), shade.opacity(0.68))
-        if detail { mark(path(51, 60, .to(53, 65)), paper.opacity(0.7), 2) }
-        switch person {
-        case .beard:
+        paint(path(50, eyeY - 1, .to(44, 67), .q(48, 71, 55, 67)), skin.portraitMix(with: ink, by: 0.36))
+        if detail { mark(path(51, 60, .to(53, 65)), skin.portraitMix(with: paper, by: 0.55), 2) }
+        if person == .beard {
             paint(path(21, 53, .q(29, 76, 40, 72), .q(50, 68, 60, 72), .q(71, 76, 79, 53),
-                       .q(80, 97, 50, 96), .q(20, 97, 21, 53)), ink)
-            mark(path(41, 77, .q(50, 83, 60, 76)), light, 3)
-        case .wave, .curls:
-            paint(path(35, 73, .q(50, 78, 65, 72), .q(50, 97, 35, 73)), ink)
-            paint(path(39, 75, .q(50, 78, 61, 74), .q(51, 84, 39, 75)), paper)
-        case .crop:
-            paint(path(34, 76, .q(49, 63, 66, 76), .q(48, 82, 34, 76)), ink)
-            mark(path(44, 81, .q(50, 84, 56, 81)), ink, 2.6)
-        case .bob, .bun:
-            mark(path(40, 76, .q(50, 82, 59, 75)), ink, 3.2)
-            paint(oval(50 - face - 1, 71, 3.3, 3.3), paper, pair: true, outline: true)
-        case .cap, .beanie:
-            mark(path(38, 76, .q(54, 81, 62, 73)), ink, 3)
+                       .q(80, 97, 50, 96), .q(20, 97, 21, 53)), hair)
+        }
+        if person == .crop { paint(path(34, 76, .q(49, 63, 66, 76), .q(48, 79, 34, 76)), hair) }
+        mouth(on: person == .beard ? hair : skin, y: person == .crop ? 80 : 77)
+        if person == .bob || person == .bun { paint(oval(50 - face - 1, 71, 3.3, 3.3), paper, pair: true, outline: true) }
+    }
+
+    private func mouth(on ground: Color, y: CGFloat) {
+        let width = detail ? 3 : 4.2
+        let line = ground == hair ? paper : ink
+        if mood.parted > 0.5 && mood.smile > 0.5 {
+            paint(path(35, y - 4, .q(50, y + 1, 65, y - 4), .q(50, y + 20, 35, y - 4)), ink)
+            paint(path(38.5, y - 1.6, .q(50, y + 2, 61.5, y - 1.6), .q(50, y + 8, 38.5, y - 1.6)), paper)
+        } else if mood.parted > 0.5 {
+            paint(oval(50, y + 1, 5, 5.6), ink)
+            if detail { paint(oval(50, y + 3.6, 3, 2), ground.portraitMix(with: paper, by: 0.2)) }
+        } else if mood.frown > 0 {
+            mark(path(41, y + 1, .to(59, y)), line, width)
+        } else {
+            mark(path(40, y - 1, .q(50, y + 6, 60, y - 2)), line, width)
         }
     }
 
@@ -362,30 +431,30 @@ private extension HeadDrawing {
         switch person {
         case .wave:
             paint(path(20, 54, .q(6, 17, 29, 17), .c(34, -1, 80, 4, 79, 23),
-                       .q(91, 32, 79, 53), .q(73, 34, 65, 25), .q(49, 35, 26, 30)), ink, outline: true)
+                       .q(91, 32, 79, 53), .q(73, 34, 65, 25), .q(49, 35, 26, 30)), hair, outline: true)
             paint(path(24, 26, .q(32, 6, 66, 13), .q(48, 13, 24, 26)), coat)
             mark(path(35, 24, .q(46, 20, 56, 20)), shade, 3)
         case .curls:
             for (x, y, r) in [(18.0, 36.0, 14.0), (26, 23, 13), (43, 18, 14), (62, 19, 14), (79, 31, 15)] {
-                paint(oval(x, y, r, r), ink, outline: true)
+                paint(oval(x, y, r, r), hair, outline: true)
                 mark(path(x - 8, y - 3, .q(x - 5, y - 11, x + 4, y - 8)), coat, 3)
             }
-            paint(oval(54, 30, 11, 10), ink)
+            paint(oval(54, 30, 11, 10), hair)
         case .cap:
             paint(path(14, 38, .q(19, 6, 54, 7), .q(84, 9, 86, 38)), shade, outline: true)
             paint(path(32, 32, .q(38, 7, 55, 8), .q(71, 12, 72, 32)), coat)
             paint(path(13, 34, .q(55, 27, 93, 34), .q(97, 40, 80, 42), .q(53, 35, 13, 38)), ink, outline: true)
         case .crop:
             paint(path(18, 55, .q(4, 8, 34, 10), .q(52, 6, 70, 10), .q(94, 11, 82, 55),
-                       .to(73, 31), .q(50, 34, 27, 31)), ink, outline: true)
+                       .to(73, 31), .q(50, 34, 27, 31)), hair, outline: true)
             mark(path(24, 18, .q(38, 13, 71, 17)), coat, 3.5)
         case .bob:
             paint(path(16, 64, .q(5, 8, 50, 8), .q(94, 8, 84, 64), .to(75, 38),
-                       .to(47, 38), .to(44, 28), .to(43, 38), .to(24, 38)), ink)
+                       .to(47, 38), .to(44, 28), .to(43, 38), .to(24, 38)), hair)
             mark(path(22, 30, .q(32, 12, 61, 16)), coat, 3)
         case .bun:
             paint(path(16, 55, .q(5, 17, 53, 18), .q(91, 18, 84, 58),
-                       .q(73, 36, 55, 27), .q(40, 40, 25, 33)), ink)
+                       .q(73, 36, 55, 27), .q(40, 40, 25, 33)), hair)
             mark(path(25, 32, .q(42, 32, 52, 24)), shade, 4)
         case .beanie:
             paint(path(10, 38, .q(10, 5, 52, 5), .q(85, 5, 90, 38)), coat, outline: true)
@@ -398,7 +467,7 @@ private extension HeadDrawing {
             }
         case .beard:
             paint(path(20, 56, .q(10, 31, 23, 20), .q(43, -5, 84, 17), .q(79, 20, 77, 22),
-                       .q(88, 34, 79, 55), .to(71, 31), .q(55, 36, 32, 29)), ink, outline: true)
+                       .q(88, 34, 79, 55), .to(71, 31), .q(55, 36, 32, 29)), hair, outline: true)
             paint(path(28, 27, .q(42, 5, 71, 16), .q(52, 15, 28, 27)), coat)
         }
     }

@@ -108,6 +108,14 @@ final class LocalCallLink {
         disconnected()
     }
 
+    /// Closes once the other side has been sent the reason.
+    func close(saying reason: CallMessage) {
+        guard !closed, let peer, let bytes = reason.packet() else { return close() }
+        self.peer = nil
+        close()
+        peer.send(content: bytes, completion: .contentProcessed { _ in peer.cancel() })
+    }
+
     func close() {
         closed = true
         listener?.cancel()

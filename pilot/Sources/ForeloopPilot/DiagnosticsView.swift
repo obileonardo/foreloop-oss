@@ -8,34 +8,15 @@ struct DiagnosticsView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Foreloop Diagnostics", style: style)
-                Spacer()
-                WorkspaceIconButton(icon: .refresh, label: "Refresh Diagnostics", style: style, size: 27) {
-                    report = model.diagnosticReport()
-                }
-                WorkspaceIconButton(icon: .close, label: "Close Diagnostics", style: style, size: 27, action: close)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            ScrollView {
-                Text(verbatim: report).font(.system(size: 11.5, design: .monospaced))
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }
-            .background(style.terminal)
-            rule
-            HStack {
-                if let error { Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert) }
-                Spacer()
-                Button("Save Report…", action: save).disabled(report.isEmpty)
-            }
-            .padding(.horizontal, 16).frame(height: 44)
+        SheetFrame("Foreloop Diagnostics", icon: .activity, width: \.sheet, height: SheetHeight.medium, onClose: close) {
+            WorkspaceIconButton(icon: .refresh, label: "Refresh Diagnostics") { report = model.diagnosticReport() }
+        } content: {
+            SheetText(text: report)
+        } foot: {
+            SheetStatus(error, alert: true)
+            WorkspaceButton("Save Report…", role: .primary, action: save).disabled(report.isEmpty)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 660, height: 440)
         .task { report = model.diagnosticReport() }
-        .onExitCommand(perform: close)
     }
 
     private func save() {
@@ -54,6 +35,5 @@ struct DiagnosticsView: View {
         }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { model.closeSheet() }
 }

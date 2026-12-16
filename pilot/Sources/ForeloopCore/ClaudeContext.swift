@@ -79,7 +79,8 @@ public enum ClaudeContext {
     /// moment it asks for permission, `PreToolUse` for `AskUserQuestion`, `Notification` for the types that wait on
     /// the person, `Stop` and `StopFailure` when its turn ends, and `UserPromptSubmit` when the person sends a prompt
     /// (#98). Each prints nothing and exits 0, so Claude's own prompts go on as usual; the prompt hook runs in the
-    /// background (`async`), so sending a prompt never waits on it, and it reads no part of the prompt.
+    /// background (`async`), so sending a prompt never waits on it, and it reads no part of the prompt. `SessionStart`
+    /// says which conversation the pane is in, so a restart can reopen that one. It runs in the background too.
     public static func settings(executable: String, sessionID: UUID, statusLine: Bool = true, trackTurns: Bool = false,
                                 ownStatusLine: ClaudeOwnStatusLine? = nil, attention: UUID? = nil,
                                 skillDatabase: URL? = nil) throws -> String {
@@ -108,6 +109,7 @@ public enum ClaudeContext {
             hooks["Notification", default: []].append(["hooks": [hook]])
             hooks["Stop", default: []].append(["hooks": [hook]])
             hooks["StopFailure", default: []].append(["hooks": [hook]])
+            hooks["SessionStart", default: []].append(["hooks": [hook.merging(["async": true]) { $1 }]])
             let prompt: [String: Any] = ["type": "command", "timeout": 2, "async": true,
                                          "command": launch + " --receive-attention claude-prompt " + attention.uuidString]
             hooks["UserPromptSubmit", default: []].append(["hooks": [prompt]])

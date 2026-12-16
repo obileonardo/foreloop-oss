@@ -25,114 +25,59 @@ struct ProjectMemoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle("Project Memory", style: style, icon: .memory)
-                Text(project.name).font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(1)
-                Spacer()
-                Button("New Note") {
-                    error = nil
-                    composing = true
-                    titleFocused = true
-                }
-                .disabled(composing)
-                WorkspaceIconButton(icon: .close, label: "Close Project Memory", style: style, size: 27, action: close)
+        SheetFrame("Project Memory", icon: .memory, detail: project.name, onClose: close) {
+            WorkspaceButton("New Note", icon: .plus) {
+                error = nil
+                composing = true
+                titleFocused = true
             }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Search notes", text: $query)
-                        .workspaceField(style)
-                        .accessibilityLabel("Search project memory")
-                        .padding(.horizontal, 10)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(results) { note in
-                                Button {
-                                    selectedID = note.id
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(note.title).font(style.uiFont(size: 12, weight: .semibold)).lineLimit(2)
-                                        Text(note.modified, format: .dateTime.day().month().year())
-                                            .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                                    }
-                                    .padding(.vertical, 7).padding(.horizontal, 8)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(selectedID == note.id ? style.accent.opacity(0.16) : .clear, in: .rect(cornerRadius: style.controlRadius))
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain).surfaceFocusRing(style)
-                                .accessibilityAddTraits(selectedID == note.id ? .isSelected : [])
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                    }
-                    if results.isEmpty {
-                        Text(query.isEmpty ? "No notes yet" : "No matching notes")
-                            .font(style.uiFont(size: 12)).foregroundStyle(style.secondary).padding(.horizontal, 10)
-                        Spacer(minLength: 0)
-                    }
+            .disabled(composing)
+        } side: {
+            SheetList("Search notes", query: $query) {
+                ForEach(results) { note in
+                    SheetRow(title: note.title, detail: note.modified.formatted(.dateTime.day().month().year()),
+                             selected: !composing && selectedID == note.id) { selectedID = note.id }
                 }
-                .padding(.vertical, 12).frame(width: 242)
-                .disabled(composing)
-                Rectangle().fill(style.border).frame(width: 1)
-                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            rule
-            HStack {
-                Text(error ?? ".foreloop/memory/")
-                    .font(style.uiFont(size: 11.5)).foregroundStyle(error == nil ? style.secondary : style.alert)
-                Spacer()
-                if composing {
-                    Button("Cancel", action: discardDraft).disabled(saving)
-                    Button("Save Note", action: save)
-                        .disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty
-                                  || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else if let selected {
-                    Button(context.contains(selected.relativePath) ? "Included in Handoff" : "Include in Handoff") {
-                        if !model.saveProjectContextPaths(context + [selected.relativePath], for: project) {
-                            error = "Couldn’t update the handoff file list."
-                        }
-                    }
-                    .disabled(context.contains(selected.relativePath) || context.count >= 40)
+                if results.isEmpty {
+                    SheetNote(query.isEmpty ? "No notes yet" : "No matching notes")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(Gap.inside)
                 }
             }
-            .padding(.horizontal, 16).frame(height: 44)
+            .disabled(composing)
+        } content: {
+            detail
+        } foot: {
+            SheetStatus(error ?? ".foreloop/memory/", alert: error != nil)
+            if composing {
+                WorkspaceButton("Cancel", action: discardDraft).disabled(saving)
+                WorkspaceButton("Save Note", role: .primary, action: save)
+                    .disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty
+                              || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else if let selected {
+                WorkspaceButton(context.contains(selected.relativePath) ? "Included in Handoff" : "Include in Handoff") {
+                    if !model.saveProjectContextPaths(context + [selected.relativePath], for: project) {
+                        error = "Couldn’t update the handoff file list."
+                    }
+                }
+                .disabled(context.contains(selected.relativePath) || context.count >= 40)
+            }
         }
-        .foregroundStyle(style.ink)
-        .background(style.sidebar)
-        .frame(width: 740, height: 476)
         .task { await reload() }
-        .onExitCommand(perform: close)
     }
 
     @ViewBuilder private var detail: some View {
         if composing {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("Note title", text: $title).workspaceField(style).focused($titleFocused)
-                TextEditor(text: $draft)
-                    .font(.system(size: 12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-                    .accessibilityLabel("Note Markdown")
+            VStack(alignment: .leading, spacing: Gap.inside) {
+                WorkspaceField("Note title", text: $title).focused($titleFocused)
+                WorkspaceEditor("Note Markdown", text: $draft, code: true)
             }
-            .padding(16)
+            .padding(style.gaps.group)
         } else if let selected {
-            ScrollView {
-                Text(verbatim: selected.markdown)
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .background(style.terminal)
+            SheetText(text: selected.markdown)
         } else if loading {
-            ProgressView().controlSize(.small).accessibilityLabel("Loading project memory")
+            WorkspaceProgress(label: "Loading project memory")
         } else {
-            Text("Save a fact or decision for this project.")
-                .font(style.uiFont(size: 12.5)).foregroundStyle(style.secondary)
+            WorkspaceEmpty(icon: .memory, title: "Project Memory", message: "Save a fact or decision for this project.") { EmptyView() }
         }
     }
 
@@ -186,6 +131,4 @@ struct ProjectMemoryView: View {
             model.workspaceSheet = nil
         }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

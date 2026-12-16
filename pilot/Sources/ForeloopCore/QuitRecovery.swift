@@ -1,6 +1,7 @@
 import Foundation
 
-/// One entry per ended agent pane. Commands, prompts and credentials are never part of this file.
+/// One entry per ended agent pane. Commands, prompts and credentials are never part of this file. A conversation is
+/// kept by its ID alone.
 public struct QuitRecovery: Codable, Equatable, Sendable {
     public struct Session: Codable, Equatable, Identifiable, Sendable {
         public let id: UUID
@@ -10,26 +11,62 @@ public struct QuitRecovery: Codable, Equatable, Sendable {
         public fileprivate(set) var mayContinue = true
         // Missing in notices written before crash recovery.
         package var interrupted: Bool?
+        /// The conversation the agent said it was in. Versions before this one ignore it.
+        public fileprivate(set) var conversation: ConversationID?
 
-        public init(id: UUID, spaceID: String, name: String, directory: String) {
+        private enum CodingKeys: String, CodingKey {
+            case id, spaceID, name, directory, mayContinue, interrupted, conversation
+        }
+
+        /// `startsFresh` is for a pane whose conversation is empty, so the latest one in its folder is another one.
+        public init(id: UUID, spaceID: String, name: String, directory: String,
+                    conversation: ConversationID? = nil, startsFresh: Bool = false) {
             self.id = id
             self.spaceID = spaceID
             self.name = name
             self.directory = directory
+            self.conversation = conversation
+            mayContinue = !startsFresh
+        }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(UUID.self, forKey: .id)
+            spaceID = try fields.decode(String.self, forKey: .spaceID)
+            name = try fields.decode(String.self, forKey: .name)
+            directory = try fields.decode(String.self, forKey: .directory)
+            mayContinue = try fields.decode(Bool.self, forKey: .mayContinue)
+            interrupted = try fields.decodeIfPresent(Bool.self, forKey: .interrupted)
+            // Anything but a UUID is no ID, and never a reason to lose the rest of the file.
+            conversation = ConversationID(try? fields.decode(String.self, forKey: .conversation))
         }
 
         public func sharesDirectory(with other: String) -> Bool {
             QuitRecovery.directoryKey(directory) == QuitRecovery.directoryKey(other)
         }
 
+        /// What the pane shows when it restarts.
+        package enum Return: Equatable, Sendable {
+            case conversation(ConversationID)
+            /// The latest conversation in the folder, for an agent that gave no ID.
+            case latest
+            case fresh
+        }
+
+        package var returns: Return {
+            if let conversation, ["claude", "grok", "antigravity"].contains(spaceID) { return .conversation(conversation) }
+            return mayContinue && ["codex", "claude", "grok", "mistral", "gemini"].contains(spaceID) ? .latest : .fresh
+        }
+
         /// Only use commands whose documented latest conversation is scoped to the working directory.
         public var continuationArguments: [String] {
-            guard mayContinue else { return [] }
-            switch spaceID {
-            case "codex": return ["resume", "--last"]
-            case "claude", "grok", "mistral": return ["--continue"]
-            case "gemini": return ["--resume", "latest"]
-            default: return []
+            switch (returns, spaceID) {
+            case (.conversation(let id), "antigravity"): ["--conversation", id.argument]
+            case (.conversation(let id), _): ["--resume", id.argument]
+            case (.latest, "codex"): ["resume", "--last"]
+            case (.latest, "gemini"): ["--resume", "latest"]
+            case (.latest, _): ["--continue"]
+            case (.fresh, _): []
             }
         }
     }
@@ -60,9 +97,15 @@ public struct QuitRecovery: Codable, Equatable, Sendable {
             Location(space: session.spaceID, directory: Self.directoryKey(session.directory))
         }
         let counts = Dictionary(grouping: locations, by: { $0 }).mapValues(\.count)
+        var taken = Set<ConversationID>()
         self.sessions = zip(sessions, locations).map { session, location in
             var entry = session
             if counts[location, default: 0] > 1 { entry.mayContinue = false }
+            // One conversation in two panes would have both agents writing to it.
+            if let id = entry.conversation, !taken.insert(id).inserted {
+                entry.conversation = nil
+                entry.mayContinue = false
+            }
             return entry
         }
     }

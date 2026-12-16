@@ -632,12 +632,14 @@ struct PilotProbe {
                 }
                 HStack(spacing: 16) {
                     ForEach(["Idle", "Hover", "Pressed", "Focus", "Disabled"], id: \.self) { state in
-                        PilotButtonFace(title: state, icon: .plus, kind: .secondary, hovered: state == "Hover",
-                                        pressed: state == "Pressed", focused: state == "Focus", enabled: state != "Disabled", style: style)
+                        WorkspaceButton(state, icon: .plus) {}
+                            .environment(\.controlPreview, ControlState(enabled: state != "Disabled", hovered: state == "Hover",
+                                                                        pressed: state == "Pressed", focused: state == "Focus"))
                     }
                 }
             }
             .environment(\.workspaceLayout, .roadster)
+            .environment(\.workspaceStyle, style)
             .frame(width: 960, height: 390)
             .background(style.rail))
         panel.order(.below, relativeTo: window.windowNumber)
@@ -754,12 +756,12 @@ private struct PilotStatesSheet: View {
                 PilotKey(text: "Buttons and field", color: style.mist)
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                     GridRow {
-                        button("Remove", kind: .secondary)
-                        button("Install\u{2026}", icon: .download, kind: .primary)
+                        button("Remove", role: .secondary)
+                        button("Install\u{2026}", icon: .download, role: .primary)
                     }
                     GridRow {
-                        button("Close", kind: .destructive)
-                        button("Add to Bar", kind: .secondary, enabled: false)
+                        button("Close", role: .destructive)
+                        button("Add to Bar", role: .secondary, enabled: false)
                     }
                 }
                 .padding(.top, 14)
@@ -770,8 +772,7 @@ private struct PilotStatesSheet: View {
                     .foregroundStyle(style.ink)
                     .padding(.horizontal, 10)
                     .frame(width: 300, height: 30, alignment: .leading)
-                    .background(style.terminal)
-                    .modifier(PilotFieldFrame(style: style, focused: true))
+                    .background { FieldFace(state: ControlState(focused: true)) }
                     .padding(.top, 10)
                 caption("Text field, focused").frame(width: 300).padding(.top, 10)
             }
@@ -781,6 +782,7 @@ private struct PilotStatesSheet: View {
         .padding(.top, 22)
         .frame(width: 1440, height: 300, alignment: .topLeading)
         .background(style.rail)
+        .environment(\.workspaceStyle, style)
     }
 
     private var reset: (Date, Date) {
@@ -822,10 +824,8 @@ private struct PilotStatesSheet: View {
         .frame(width: 92)
     }
 
-    private func button(_ title: String, icon: WorkspaceIcon? = nil, kind: PilotButtonKind, enabled: Bool = true)
-        -> some View {
-        PilotButtonFace(title: title, icon: icon, kind: kind, hovered: false, pressed: false, focused: false,
-                        enabled: enabled, style: style)
+    private func button(_ title: String, icon: WorkspaceIcon? = nil, role: ControlRole, enabled: Bool = true) -> some View {
+        WorkspaceButton(title, icon: icon, role: role) {}.disabled(!enabled)
     }
 
     private func caption(_ text: String) -> some View {
@@ -872,6 +872,7 @@ private struct PilotWorstCaseSheet: View {
         .padding(.top, 22)
         .frame(width: 1440, height: 300, alignment: .topLeading)
         .background(style.rail)
+        .environment(\.workspaceStyle, style)
     }
 
     private var calendar: Calendar {

@@ -48,18 +48,79 @@ package struct SSHHost: Identifiable, Hashable, Sendable {
     }
 
     package static func aliases(in config: String) -> [SSHHost] {
-        var seen = Set<String>()
-        var hosts: [SSHHost] = []
-        for line in config.split(whereSeparator: \.isNewline) {
-            let text = line.prefix { $0 != "#" }.drop(while: \.isWhitespace)
-            let key = text.prefix { !$0.isWhitespace && $0 != "=" }
-            guard key.lowercased() == "host" else { continue }
-            let rest = text.dropFirst(key.count).drop(while: { $0.isWhitespace || $0 == "=" })
-            for alias in rest.split(whereSeparator: \.isWhitespace) {
-                guard isName(alias), let item = SSHHost(String(alias)), seen.insert(alias.lowercased()).inserted else { continue }
-                hosts.append(item)
+        unique(directives(in: config).flatMap { $0.key == "host" ? $0.words : [] })
+    }
+
+    /// The aliases in a user's SSH config and in the files it includes. Files are only read: no Match is evaluated, and
+    /// a file included for some hosts only, inside a Host or Match block, is left out because ssh may skip it.
+    package static func aliases(inFile config: URL) -> [SSHHost] {
+        let folder = config.deletingLastPathComponent().path
+        var names: [String] = []
+        var filesLeft = 256
+        func read(_ path: String, depth: Int) {
+            // ssh stops at the same depth, which also ends a file that includes itself.
+            guard depth <= 16, filesLeft > 0, let text = text(of: URL(fileURLWithPath: path)) else { return }
+            filesLeft -= 1
+            var forAll = true
+            for (key, words) in directives(in: text) {
+                switch key {
+                case "host":
+                    names += words
+                    forAll = words.contains("*") && !words.contains { $0.hasPrefix("!") }
+                case "match": forAll = words.map { $0.lowercased() } == ["all"]
+                case "include" where forAll:
+                    for word in words {
+                        let pattern = word.hasPrefix("/") || word.hasPrefix("~") ? word : folder + "/" + word
+                        for path in paths(matching: pattern) { read(path, depth: depth + 1) }
+                    }
+                default: break
+                }
             }
         }
-        return hosts
+        read(config.path, depth: 0)
+        return unique(names)
+    }
+
+    private static func unique(_ names: [String]) -> [SSHHost] {
+        var seen = Set<String>()
+        return names.compactMap { name in
+            guard isName(name[...]), let item = SSHHost(name), seen.insert(name.lowercased()).inserted else { return nil }
+            return item
+        }
+    }
+
+    private static func directives(in config: String) -> [(key: String, words: [String])] {
+        config.split(whereSeparator: \.isNewline).compactMap { line in
+            let text = line.prefix { $0 != "#" }.drop(while: \.isWhitespace)
+            let key = text.prefix { !$0.isWhitespace && $0 != "=" }
+            guard !key.isEmpty else { return nil }
+            var words: [String] = []
+            var word = ""
+            var quoted = false
+            for letter in text.dropFirst(key.count).drop(while: { $0.isWhitespace || $0 == "=" }) {
+                if letter == "\"" { quoted.toggle() }
+                else if letter.isWhitespace && !quoted { words.append(word); word = "" }
+                else { word.append(letter) }
+            }
+            return (key.lowercased(), (words + [word]).filter { !$0.isEmpty })
+        }
+    }
+
+    /// In the order ssh reads them. A pattern with ssh's own % or ${} names matches nothing here.
+    private static func paths(matching pattern: String) -> [String] {
+        var found = glob_t()
+        defer { globfree(&found) }
+        guard glob(pattern, GLOB_TILDE, nil, &found) == 0 else { return [] }
+        return (0..<Int(found.gl_pathc)).compactMap { found.gl_pathv[$0].map { String(cString: $0) } }
+    }
+
+    private static func text(of url: URL) -> String? {
+        let file = url.resolvingSymlinksInPath()
+        guard !SafetyGuards.isExcludedPath(file.path),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let bytes = try? handle.read(upToCount: 1_048_577), bytes.count <= 1_048_576 else { return nil }
+        return String(data: bytes, encoding: .utf8)
     }
 }

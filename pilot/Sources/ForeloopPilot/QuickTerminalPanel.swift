@@ -17,7 +17,7 @@ final class QuickTerminalPanel: NSPanel {
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        contentView = NSHostingView(rootView: QuickTerminalRoot(model: model, terminal: terminal, style: style))
+        contentView = NSHostingView(rootView: QuickTerminalRoot(model: model, terminal: terminal, style: style).environment(\.workspaceStyle, style))
     }
 
     func show() {
@@ -48,12 +48,12 @@ private struct QuickTerminalRoot: View {
     var body: some View {
         let question = model.confirmation.flatMap { $0.quick ? $0 : nil }
         VStack(spacing: 0) {
-            Text("Quick Terminal")
-                .font(style.uiFont(size: 12, weight: .semibold))
+            Text(InterfaceLanguage.text("Quick Terminal"))
+                .font(style.uiFont(.text, weight: .semibold))
                 .foregroundStyle(style.ink)
                 .frame(maxWidth: .infinity).frame(height: 32)
                 .background(style.shell)
-            Rectangle().fill(style.border).frame(height: 1)
+            WorkspaceRule(.frame)
             TerminalSurfaceView(context: terminal)
                 .overlay(alignment: .bottom) {
                     if let pane = model.quickPane {
@@ -72,19 +72,17 @@ private struct QuickTerminalRoot: View {
             if let question {
                 if style.onCRT {
                     let confirmChrome = SeveranceModalChrome(
-                        path: "FORELOOP // CONFIRM",
-                        code: "A-02",
+                        title: "Confirm",
                         icon: question.returnCancels ? .approval : .shield,
-                        iconStyle: style.look.icons,
-                        closeLabel: question.cancelTitle,
+                        closeLabel: "Close",
                         onClose: { model.answerConfirmation(question.id, allow: false) }
                     )
-                    WorkspaceModal(style: style, severanceChrome: confirmChrome) {
+                    WorkspaceModal(style: style, severanceChrome: confirmChrome, centered: true) {
                         ModelConfirmation(model: model, question: question, style: style)
                     }
                     .modifier(SeveranceProgramSurface(model: model, needsGlass: true))
                     .clipShape(CRTTube())
-                    .padding(.top, 33)
+                    .padding(.top, style.gaps.page)
                 } else {
                     WorkspaceModal(style: style, topInset: 32) {
                         ModelConfirmation(model: model, question: question, style: style)

@@ -30,28 +30,32 @@ struct SummaryModePicker: View {
     let style: WorkspaceStyle
 
     var body: some View {
-        WorkspaceMenuPicker(label: InterfaceLanguage.text("Session summaries"), selection: $mode,
-                            options: SessionSummaryMode.allCases.map { .init(value: $0, title: $0.title) },
-                            style: style, fillWidth: true)
+        WorkspacePicker(label: InterfaceLanguage.text("Session summaries"), selection: $mode, options: SessionSummaryMode.allCases.map { .init(value: $0, title: $0.title) }, fills: true)
             .accessibilityIdentifier("summary.mode")
     }
 }
 
 struct SessionSummarySettings: View {
     @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
+    let width: CGFloat
     @State private var saveFailed = false
+    @Environment(\.workspaceStyle) private var style
+
+    private var note: String {
+        if saveFailed { return InterfaceLanguage.text("Couldn’t save the summary preference.") }
+        if model.sessionSummaryMode == .onDevice, !SessionSummaryGenerator.localAvailable {
+            return InterfaceLanguage.text("Apple Intelligence is unavailable on this Mac.")
+        }
+        return InterfaceLanguage.text("Saved to project memory and NOW.md, or to a local folder outside projects.")
+    }
 
     var body: some View {
-        SummaryModePicker(mode: Binding(get: { model.sessionSummaryMode }, set: choose), style: style)
-        if saveFailed {
-            Text(InterfaceLanguage.text("Couldn’t save the summary preference.")).foregroundStyle(style.alert)
-        } else if model.sessionSummaryMode == .onDevice && !SessionSummaryGenerator.localAvailable {
-            Text(InterfaceLanguage.text("Apple Intelligence is unavailable on this Mac.")).foregroundStyle(style.secondary)
+        SettingRow(InterfaceLanguage.text("Session summaries"), note: note) {
+            SummaryModePicker(mode: Binding(get: { model.sessionSummaryMode }, set: choose), style: style).frame(width: width)
         }
         if let directory = model.summaryArchiveDirectory, FileManager.default.fileExists(atPath: directory.path) {
-            Button(InterfaceLanguage.text("Show Local Summaries")) {
-                NSWorkspace.shared.activateFileViewerSelecting([directory])
+            SettingRow(InterfaceLanguage.text("Summaries outside projects")) {
+                WorkspaceButton("Show in Finder", icon: .externalLink) { NSWorkspace.shared.activateFileViewerSelecting([directory]) }
             }
         }
     }
@@ -73,22 +77,23 @@ struct SessionSummaryStatus: View {
 
     var body: some View {
         if flow.isFinishingQuit || (flow.notice != nil && !modalOpen) {
-            HStack(spacing: 12) {
+            Group {
                 if flow.isFinishingQuit {
-                    ProgressView().controlSize(.small)
-                    Text(InterfaceLanguage.text("Finishing session summaries…"))
-                    Button(InterfaceLanguage.text("Quit Now"), action: flow.stopAutomatic)
-                } else if let notice = flow.notice {
-                    Text(verbatim: notice).task(id: notice) {
-                        do { try await Task.sleep(for: .seconds(6)) } catch { return }
-                        flow.notice = nil
+                    HStack(spacing: Gap.inside) {
+                        WorkspaceProgress(label: "Finishing session summaries…")
+                        WorkspaceButton("Quit Now", size: .small, action: flow.stopAutomatic)
                     }
+                    .padding(Gap.inside).background { CardFace(list: true) }
+                } else if let notice = flow.notice {
+                    WorkspaceNotice(text: notice, onClose: { flow.notice = nil }) { EmptyView() }
+                        .task(id: notice) {
+                            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                            flow.notice = nil
+                        }
+                        .arrives(.notice).transition(.surface)
                 }
             }
-            .font(style.uiFont(size: 12)).foregroundStyle(style.ink)
-            .surfaceChrome(style).padding(12)
-            .background(style.sidebar, in: .rect(cornerRadius: style.controlRadius))
-            .overlay { RoundedRectangle(cornerRadius: style.controlRadius).stroke(style.border) }
+            .surfaceChrome(style)
         }
     }
 }

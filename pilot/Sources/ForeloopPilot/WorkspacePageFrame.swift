@@ -4,16 +4,15 @@ import SwiftUI
 extension WorkspaceStyle {
     /// The monitor supplies its own background and the page lets it show through.
     var pageGround: Color { palette == nil ? terminal : .clear }
-    var pageRail: Color { palette == nil ? sidebar : sidebar.opacity(onCRT ? 0.36 : 0.52) }
+    var pageRail: Color { palette == nil ? sidebar : sidebar.opacity(onCRT ? Light.mid : Light.half) }
     var pageHeaderHeight: CGFloat { onCRT ? 44 : 50 }
 }
 
-/// Share the terminal's exact display contours and controls. Changes in layout or size
-/// change only the margins and optics, keeping the same fields alive inside the frame.
+/// A page stands on the layout's own screen, under its header, so this adds only the page's edge: the drawing's frame,
+/// the register's rule, the tube's lower double rule, or nothing on the cockpit's glass.
 struct WorkspacePageFrame: ViewModifier {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -24,64 +23,141 @@ struct WorkspacePageFrame: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
-            let roomy = WindowChrome.severanceRoomy(height: geometry.size.height)
-            let bezel = WindowChrome.severanceBezel(roomy: roomy)
-            let radius = CGFloat(SiloGrid.glassCornerRadius(compact: SiloGrid.isCompact(width: geometry.size.width)))
             let bow = min(50, max(22, geometry.size.width * 0.033))
-            let inner: EdgeInsets = switch style.layout {
-            case .workstation: EdgeInsets()
-            case .severance: .init(top: 23 + 7 * roomy, leading: 38 + 8 * roomy, bottom: 23 + 7 * roomy, trailing: 38 + 8 * roomy)
-            case .silo: .init(top: SiloGrid.glassPadding, leading: SiloGrid.glassPadding, bottom: SiloGrid.glassPadding, trailing: SiloGrid.glassPadding)
-            case .roadster: .init(top: bow + 5, leading: 16, bottom: bow * 0.5 + 9, trailing: 16)
-            }
-            let outer: EdgeInsets = switch style.layout {
-            case .workstation: .init(top: 14, leading: 18, bottom: 18, trailing: 18)
-            case .severance: .init(top: bezel.top, leading: bezel.sides, bottom: bezel.bottom, trailing: bezel.sides)
-            case .silo: .init(top: 4, leading: SiloGrid.margin, bottom: SiloGrid.margin, trailing: SiloGrid.margin)
-            case .roadster: .init(top: 3, leading: 8, bottom: 8, trailing: 8)
-            }
-            VStack(spacing: 4) {
-                if style.onCRT { rule(6) }
-                content
-                    .background(style.pageGround)
-                    .overlay {
-                        if style.layout == .workstation { DrawingFrame(style: style) }
-                        if style.layout == .silo {
-                            Rectangle().strokeBorder(style.rim)
-                            SiloCornerTicks(color: style.ink, length: 12).padding(1)
+            Group {
+                if model.workspaceMode != .studio {
+                    // Classic and Focus have no screen of their own, so the page brings the ground.
+                    content.background { WindowBackdrop(style: style) }
+                } else {
+                    switch style.layout {
+                    case .workstation:
+                        content.background(style.drawingSurface).overlay { DrawingFrame(style: style) }
+                    case .silo:
+                        content.background(style.pageGround).overlay {
+                            Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule).allowsHitTesting(false)
+                            SiloCornerTicks(color: style.ink, length: 12).padding(LineWeight.rule).allowsHitTesting(false)
                         }
+                    case .severance:
+                        VStack(spacing: Gap.tight) {
+                            content
+                            CRTDoubleRule(bow: -6.5, color: style.ink, strength: glow)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                        .padding(.top, Gap.inside)
+                        .padding(.bottom, Gap.close)
+                    case .roadster:
+                        content
+                            .padding(.horizontal, Gap.inside)
+                            .padding(.bottom, bow * 0.5 + Gap.tight)
                     }
-                if style.onCRT { rule(-6) }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(inner)
-            .background {
-                switch style.layout {
-                case .workstation: style.drawingSurface
-                case .severance:
-                    CRTGlass(strength: glow).clipShape(CRTTube()).background { CRTRecess() }
-                case .silo: SiloCRTGlass(theme: style.siloTheme, cornerRadius: radius)
-                case .roadster: PilotGlass(style: style, showsInstruments: false, bow: bow, showsSessionRule: false)
-                }
-            }
-            .overlay {
-                if style.layout == .silo {
-                    SiloGlassOverlay(theme: style.siloTheme, cornerRadius: radius)
-                } else if style.onCRT && glow > 0 {
-                    SeveranceProgramRaster(strength: glow).clipShape(CRTTube())
-                }
-            }
-            .padding(outer)
-            .background {
-                if style.layout == .workstation { DrawingPaper(style: style) }
-                if style.layout == .roadster { Color.black }
-            }
             .environment(\.severanceProgramStrength, style.onCRT ? glow : 0)
         }
     }
+}
 
-    private func rule(_ bow: CGFloat) -> some View {
-        CRTDoubleRule(bow: bow, color: style.ink, strength: glow, reduceMotion: reduceMotion)
-            .allowsHitTesting(false).accessibilityHidden(true)
+/// A page's line across: the frame's own rule, except on the tube, where a straight line would cut the glass. There it
+/// bends with it and fades before the edge.
+struct PageRule: View {
+    enum Edge { case top, bottom }
+    let edge: Edge
+    @Environment(\.workspaceStyle) private var style
+
+    init(_ edge: Edge) { self.edge = edge }
+
+    var body: some View {
+        if style.onCRT {
+            GlassLine(bow: edge == .top ? -2 : 2)
+                .stroke(style.frameRule, lineWidth: LineWeight.rule)
+                .frame(height: LineWeight.rule)
+                .mask {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
+                                           .init(color: .black, location: 0.96), .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .padding(.vertical, -Gap.tight)
+                }
+                .accessibilityHidden(true)
+        } else {
+            WorkspaceRule(.frame)
+        }
+    }
+
+    private struct GlassLine: Shape {
+        let bow: CGFloat
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.midY), control: CGPoint(x: rect.midX, y: rect.midY + 2 * bow))
+            return path
+        }
+    }
+}
+
+/// A page's parts, in the same place on every page: its name over the side list, its views over the content, its
+/// actions at the far end, and its answers along the foot. Each takes the layout's one side width and margins.
+struct WorkspacePage<Views: View, Actions: View, Side: View, Content: View, Foot: View>: View {
+    let title: String
+    let icon: WorkspaceIcon
+    /// A page with nothing to answer leaves its foot out.
+    var footed = true
+    /// A page whose list is still empty gives its content the whole width. Its name and views stay where they were.
+    var listed = true
+    @ViewBuilder let views: Views
+    @ViewBuilder let actions: Actions
+    @ViewBuilder let side: Side
+    @ViewBuilder let content: Content
+    @ViewBuilder let foot: Foot
+    @Environment(\.workspaceStyle) private var style
+
+    private var sided: Bool { Side.self != EmptyView.self }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                PageTitle(title, icon: icon)
+                    .padding(.leading, style.gaps.group)
+                    .padding(.trailing, Gap.close)
+                    .frame(width: sided ? style.grid.sideList + LineWeight.rule : nil, alignment: .leading)
+                views.padding(.leading, sided ? style.gaps.group - Gap.close : 0)
+                Spacer(minLength: Gap.close)
+                HStack(spacing: Gap.close) { actions }.padding(.trailing, style.gaps.group)
+            }
+            .frame(height: Height.header)
+            .gridBand()
+            PageRule(.top)
+            HStack(spacing: 0) {
+                if sided, listed {
+                    side.frame(width: style.grid.sideList).frame(maxHeight: .infinity, alignment: .top).gridBand()
+                    WorkspaceRule(.frame, vertical: true)
+                }
+                content.frame(maxWidth: .infinity, maxHeight: .infinity).background(style.pageGround)
+            }
+            .frame(maxHeight: .infinity)
+            if footed, Foot.self != EmptyView.self {
+                PageRule(.bottom)
+                HStack(spacing: Gap.close) { foot }
+                    .padding(.horizontal, style.gaps.group)
+                    .frame(height: Height.header)
+                    .gridBand()
+            }
+        }
+        .foregroundStyle(style.ink).background(style.pageRail)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A list or a form in a page: one reading width, centred once the window is wider, with the page's own margins.
+struct PageColumn: ViewModifier {
+    @Environment(\.workspaceStyle) private var style
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: style.grid.content, alignment: .leading)
+            .gridBand()
+            .padding(style.compact ? style.gaps.group : style.gaps.page)
+            .frame(maxWidth: .infinity)
     }
 }

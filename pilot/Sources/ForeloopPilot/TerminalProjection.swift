@@ -24,15 +24,15 @@ struct TerminalProjection: View {
     private var whiteprint: Color { style.isDark ? style.mist : style.drawingSurface }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Gap.hair) {
             HStack(alignment: .firstTextBaseline) {
                 Text(InterfaceLanguage.text("Terminal grid"))
                     .textCase(.uppercase)
-                    .font(style.monoFont(size: 10, weight: .medium))
-                    .foregroundStyle(whiteprint.opacity(0.9))
+                    .font(style.monoFont(.label, weight: .medium))
+                    .foregroundStyle(whiteprint.opacity(Light.full))
                 Spacer()
                 Text(reading)
-                    .font(style.monoFont(size: 12, weight: .semibold))
+                    .font(style.monoFont(.label, weight: .semibold))
                     .foregroundStyle(whiteprint)
             }
             Canvas { context, size in
@@ -73,7 +73,7 @@ struct TerminalProjection: View {
 
                 // The construction marks share axes with the selected pane.
                 let target = point(selected.midX / drawing.width, selected.midY / drawing.height)
-                let ink = whiteprint.opacity(0.38)
+                let ink = whiteprint.opacity(Light.mid)
                 for x in stride(from: CGFloat(0), through: size.width, by: 12) {
                     for y in stride(from: CGFloat(4), to: size.height, by: 12) {
                         context.fill(Path(CGRect(x: x, y: y, width: 1, height: 1)), with: .color(ink))
@@ -87,15 +87,15 @@ struct TerminalProjection: View {
                 }
                 line(CGPoint(x: 0, y: target.y), CGPoint(x: size.width, y: target.y), ink, 0.5)
                 line(CGPoint(x: target.x, y: 0), CGPoint(x: target.x, y: size.height), ink, 0.5)
-                let quiet = whiteprint.opacity(0.54)
+                let quiet = whiteprint.opacity(Light.half)
                 let sheet = outline(CGRect(x: 0, y: 0, width: 1, height: 1))
                 // Project the same split tree down onto its footprint. Guides still line up after a resize.
                 for drop in [depth, depth * 0.5] {
                     let offset = CGAffineTransform(translationX: 0, y: drop)
-                    context.fill(sheet.applying(offset), with: .color(whiteprint.opacity(0.09)))
+                    context.fill(sheet.applying(offset), with: .color(whiteprint.opacity(Light.faint)))
                     for frame in frames.values {
                         let pane = frame.applying(CGAffineTransform(scaleX: 0.001, y: 0.001))
-                        context.stroke(outline(pane).applying(offset), with: .color(quiet), lineWidth: 0.85)
+                        context.stroke(outline(pane).applying(offset), with: .color(quiet), lineWidth: LineWeight.rule)
                     }
                 }
                 for p in [point(0, 0), point(1, 0), point(1, 1), point(0, 1)] {
@@ -109,7 +109,7 @@ struct TerminalProjection: View {
                     let pane = frame.applying(CGAffineTransform(scaleX: 0.001, y: 0.001))
                     let edge = outline(pane)
                     if id == tab.selectedPaneID {
-                        context.fill(edge, with: .color(whiteprint.opacity(0.17)))
+                        context.fill(edge, with: .color(whiteprint.opacity(Light.soft)))
                         // The selected pane's cell grid is sampled every ten columns and five rows.
                         if let grid = terminal.surfaceSize, grid.columns > 0, grid.rows > 0 {
                             for col in stride(from: 10, to: Int(grid.columns), by: 10) {
@@ -123,10 +123,10 @@ struct TerminalProjection: View {
                         }
                     }
                     context.stroke(edge, with: .color(id == tab.selectedPaneID ? whiteprint : quiet),
-                                   lineWidth: id == tab.selectedPaneID ? 1.35 : 0.8)
+                                   lineWidth: id == tab.selectedPaneID ? LineWeight.frame : LineWeight.rule)
                 }
                 let pane = selected.applying(CGAffineTransform(scaleX: 0.001, y: 0.001))
-                let dimensionInk = whiteprint.opacity(0.87)
+                let dimensionInk = whiteprint.opacity(Light.full)
                 func dimension(_ a: CGPoint, _ b: CGPoint, dx: CGFloat, dy: CGFloat) {
                     let first = CGPoint(x: a.x + dx, y: a.y + dy)
                     let last = CGPoint(x: b.x + dx, y: b.y + dy)
@@ -141,7 +141,7 @@ struct TerminalProjection: View {
                 dimension(point(pane.maxX, pane.minY), point(pane.maxX, pane.maxY), dx: 6, dy: -1)
 
                 context.stroke(Path(ellipseIn: CGRect(x: target.x - 5, y: target.y - 5, width: 10, height: 10)),
-                               with: .color(whiteprint), lineWidth: 1)
+                               with: .color(whiteprint), lineWidth: LineWeight.rule)
                 line(.init(x: target.x - 8, y: target.y), .init(x: target.x + 8, y: target.y), whiteprint)
                 line(.init(x: target.x, y: target.y - 8), .init(x: target.x, y: target.y + 8), whiteprint)
                 let lowerLeft = point(0, 1), lowerRight = point(1, 1), upperRight = point(1, 0)
@@ -152,10 +152,10 @@ struct TerminalProjection: View {
             }
             .accessibilityHidden(true)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Gap.inside)
+        .padding(.vertical, Gap.close)
         .background(ground)
-        .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 1) }
+        .overlay(alignment: .top) { WorkspaceRule(.frame) }
         .accessibilityHidden(true)
         .overlay {
             ProjectionReadout(reading: Self.spokenGrid(for: tab, grid: terminal.surfaceSize))

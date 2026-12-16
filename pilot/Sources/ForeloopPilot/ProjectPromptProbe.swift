@@ -20,7 +20,7 @@ extension WorkspacePagesProbe {
         let runtime = SpaceRuntime(definition: model.spaces[index].definition, resolution: CLIResolution(binaryPath: "/bin/sh"))
         model.spaces[index] = runtime
         model.selectSpace(id: "codex")
-        let script = #"printf '\033[2J\033[H\033[?2004l› '; read -r one; printf 'Second' > Review.md; printf '› '; read -r two; printf 'Third' > Review.md; sleep 90"#
+        let script = #"printf '\033[2J\033[H\033[?2004l› '; read -r one; printf 'Second' > Review.md; printf '› '; read -r two; printf 'Third' > Review.md; printf '› '; read -r three; sleep 1; printf 'Fourth' > Review.md; printf '› Recalled request'; read -r four; sleep 1; printf 'Fifth' > Review.md; printf '› '; read -r five; printf 'Sixth' > Review.md; sleep 90"#
         model.launchPane(in: runtime, overrideArguments: ["-c", script], directory: project.path)
         try await Task.sleep(for: .milliseconds(1700))
         guard let pane = runtime.activePane, let view = pane.state.attachedPlatformView as? ForeloopTerminalView,
@@ -98,7 +98,12 @@ extension WorkspacePagesProbe {
               rows.map(\.title).joined(separator: " ") == prompt, rows.allSatisfy({ $0.state == .review }) else {
             throw Failure("Opt-out, review or version isolation failed")
         }
-        // The reader has finished both requests. No subsequent bytes can change the project.
+        try await checkFastPrompts(project: project, source: source, versions: versions, view: view, store: store, capture: capture) {
+            board.clearContents()
+            guard board.setString($0, forType: .string) else { throw Failure("Private clipboard unavailable") }
+            try commandV()
+        } returnKey: { try send("\r", key: kVK_Return) }
+        // The reader has finished every request. No subsequent bytes can change the project.
         let priorDrafts = drafts
         try send(String(UnicodeScalar(NSDownArrowFunctionKey)!), key: kVK_DownArrow)
         guard drafts == priorDrafts else { throw Failure("Navigating started a draft") }
@@ -114,5 +119,66 @@ extension WorkspacePagesProbe {
         try capture("linked-version")
         try "Real PTY, local reader. Private clipboard, empty and protected pastes, Command-V and arrow key checked. Request saved only on Return. Prior source linked, review, opt-out, re-enable and navigation checked.\n"
             .write(to: directory.appendingPathComponent("work.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Return 60 ms after a paste, with a floating window open and 1,200 files not yet read, then a recalled
+    /// request sent without typing. Both need a restore point from before the reader changed the file.
+    private func checkFastPrompts(project: RegisteredProject, source: URL, versions: ProjectVersions, view: ForeloopTerminalView,
+                                  store: ChannelStore, capture: (String) throws -> Void,
+                                  paste: (String) throws -> Void, returnKey: () throws -> Void) async throws {
+        func fill(_ text: String) throws {
+            for index in 0..<1200 {
+                try "\(text) \(index)".write(to: source.deletingLastPathComponent().appendingPathComponent("Row-\(index).md"),
+                                             atomically: false, encoding: .utf8)
+            }
+        }
+        try fill("Row")
+        model.setTaskTracking(true)
+        model.setAutomaticCheckpoints(true)
+        model.toggleSettings()
+        try await Task.sleep(for: .milliseconds(400))
+        guard !model.openWindows.isEmpty, window.makeFirstResponder(view) else { throw Failure("No floating window beside the terminal") }
+        let request = "Rename the orchard rows"
+        try paste(request)
+        try await Task.sleep(for: .milliseconds(60))
+        try returnKey()
+        let returned = ContinuousClock.now
+        var task: ProjectTask?
+        while returned.duration(to: .now) < .seconds(8) {
+            task = try store.projectTasks(in: project).first { $0.title == request }
+            if task?.version != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let took = returned.duration(to: .now)
+        guard let id = task?.version else { throw Failure("A fast request beside a floating window has no restore point") }
+        try await Task.sleep(for: .milliseconds(1300))
+        guard try String(contentsOf: source, encoding: .utf8) == "Fourth" else { throw Failure("The reader did not change the file") }
+        func before(_ id: UUID) throws -> String? {
+            try versions.review(project: project, id: id).changes.first { $0.path == "Review.md" }?.excerpt
+        }
+        guard try before(id) == "- Fourth\n+ Third" else { throw Failure("The restore point is not from before the request") }
+        try capture("fast-prompt")
+        model.toggleSettings()
+        try await Task.sleep(for: .milliseconds(300))
+        guard window.makeFirstResponder(view) else { throw Failure("No agent input") }
+        let count = try store.projectTasks(in: project).count
+        try returnKey()
+        try await Task.sleep(for: .milliseconds(1800))
+        guard try String(contentsOf: source, encoding: .utf8) == "Fifth", let latest = try versions.history(project: project).first,
+              try before(latest.id) == "- Fifth\n+ Fourth", try store.projectTasks(in: project).count == count else {
+            throw Failure("A recalled request has no restore point")
+        }
+        // Every file is new and the reader writes as soon as it has the line, so there can be no restore point.
+        try fill("Changed row")
+        let known = try versions.history(project: project).count
+        try paste("Sort them")
+        try returnKey()
+        try await Task.sleep(for: .milliseconds(900))
+        guard try String(contentsOf: source, encoding: .utf8) == "Sixth", try versions.history(project: project).count == known,
+              let pane = model.activeSpace.activePane, pane.selection.receipt?.note != nil,
+              model.projectWork.notices[project.path] != nil else { throw Failure("A missing restore point was not reported") }
+        try capture("missed-restore-point")
+        try "Return 60 ms after a paste. Restore point linked \(took) after Return. Recalled request covered. Miss reported in the pane.\n"
+            .write(to: directory.appendingPathComponent("fast-prompt.txt"), atomically: true, encoding: .utf8)
     }
 }

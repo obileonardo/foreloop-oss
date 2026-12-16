@@ -53,9 +53,9 @@ AI-assisted software engineering today rarely lives in a single tool. You run `z
 | **Auditable multi-agent coordination** | Assemble named agent teams with discovered CLI models, send 1 to 6 ordered `@mention` requests, isolate proposed code edits inside Git worktrees with SQLite path locks, and gate actions behind **Ask First**, **Balanced**, or scoped **Autonomous** approvals. |
 | **Portable project intelligence** | Keep Git status, ordered context sets, estimated context-window cost, Markdown memory, automatic local UTF-8 file checkpoints (**Versions**), and redacted **Handoff Packets** tied to each project folder. |
 | **Live visibility without guesswork** | Read real plan quota windows (`5H` / `WK`), context fill, and macOS RAM pressure from official CLI commands/hooks, plus out-of-sight Space attention alerts, Dock/menu-bar face states, and a cross-Space **Activity** feed. |
-| **Designer-grade native craft** | Four complete layouts (**Workstation**, **One Silo**, **Severance**, **Roadster**), three Looks (**Midnight Glass**, **Paper Studio**, **Mono Grid**), 52 custom icons per layout, 20 avatar portrait style sheets, bundled JetBrains Mono, 99 retro audio cues, and 4 languages. |
+| **Designer-grade native craft** | Four complete layouts (**Workstation**, **One Silo**, **Severance**, **Roadster**), three Looks (**Midnight Glass**, **Paper Studio**, **Mono Grid**), 52 custom icons per layout, 20 avatar portrait style sheets, bundled JetBrains Mono, four layout-specific soundscapes (99 cues each), and 4 languages. |
 
-> **Current Release (`v0.1.9`, pre-1.0 preview):** Download the signed, Apple-notarized macOS app directly from [GitHub Releases](https://github.com/obileonardo/foreloop-oss/releases/latest). Core terminal emulation, Spaces, Projects, four Layouts, three Looks, live ordered Channel delivery (Codex, Claude, Antigravity), provider model discovery, 856 localized strings across 4 languages, and 323 unit/integration tests are active today.
+> **Current Release (`v0.1.10`, pre-1.0 preview):** Download the signed, Apple-notarized macOS app directly from [GitHub Releases](https://github.com/obileonardo/foreloop-oss/releases/latest). Core terminal emulation, Spaces, Projects, four Layouts, three Looks, unified header-strip navigation and shared per-layout design scale, four custom soundscapes, per-pane conversation recovery, live ordered Channel delivery (Codex, Claude, Antigravity), provider model discovery, 1,475 localized strings across 4 languages, and 381 unit/integration tests are active today.
 
 ---
 
@@ -67,7 +67,7 @@ Switch between **Workstation**, **One Silo**, **Severance**, and **Roadster** at
   <tr>
     <td width="50%">
       <img src="docs/assets/screenshots/workstation-terminal.png" alt="Workstation layout in Midnight Glass showing 3D terminal grid diagram, Instruments, and Space bar.">
-      <p align="center"><strong>Workstation</strong> · Drafting-sheet rulers, live 3D isometric split diagram, Instruments telemetry, and steel-blue Space bar.</p>
+      <p align="center"><strong>Workstation</strong> · Drafting-sheet rulers, live 3D isometric split diagram, Instruments telemetry, and cobalt Space bar.</p>
     </td>
     <td width="50%">
       <img src="docs/assets/screenshots/silo-terminal.png" alt="One Silo layout in Midnight Glass showing lit numbered top keys, inline tabs, reset timer, and radial quota gauge.">
@@ -260,7 +260,7 @@ Foreloop organizes your terminal into dedicated **Spaces** so each CLI keeps its
   </tr>
 </table>
 
-### Step-by-Step Workflow (`v0.1.9`)
+### Step-by-Step Workflow (`v0.1.10`)
 1. **Create your team in `Agents`:** Choose a platform (**Codex**, **Claude**, or **Antigravity**), pick a portrait and color swatch, click **Default model** to discover models exposed by that CLI (or enter a saved/manual model ID), and write scoped role instructions.
 2. **Send ordered requests in `Channels -> Tasks` or `Discussion`:** Type a request mentioning 1 to 6 members in order (for example, `@Aster Draft the API contract. @Iris Audit edge cases and error paths.`). Verify the execution order, provider, and model shown above **Send**. Each step sees earlier answers in that send without leaking terminal scrollback or unrelated threads.
 3. **Keep local planning separate:** **Post Task** creates a local assignment on the board and **Add note** posts a local discussion note; neither triggers a provider call.
@@ -362,8 +362,8 @@ Both **Settings** (`⌘,`) and **Looks** (`⇧⌘,`) open as draggable, resizabl
 
 </details>
 
-- **Retro Audio Cues:** 99 synthesized cues distinguish launch, CLI sign-in, prompt submit, attention alerts, approvals, and navigation, with a persistent one-click mute speaker icon in every layout's title bar.
-- **Four Languages:** Follows macOS **Language & Region** across English (`en`), Spanish (`es`), French (`fr`), and Simplified Chinese (`zh-Hans`) with 856 parity-verified keys.
+- **Four Layout Soundscapes:** Each layout synthesizes its own material-specific audio palette (99 cues per layout) covering launch, CLI sign-in, prompt submit, attention alerts, approvals, and navigation, with a persistent one-click mute speaker icon in every layout's title bar.
+- **Four Languages:** Follows macOS **Language & Region** across English (`en`), Spanish (`es`), French (`fr`), and Simplified Chinese (`zh-Hans`) with 1,475 parity-verified keys.
 
 ---
 
@@ -373,15 +373,15 @@ Both **Settings** (`⌘,`) and **Looks** (`⇧⌘,`) open as draggable, resizabl
 - **macOS:** macOS 14.0 (Sonoma) or later on **Apple Silicon (`arm64`)** (Intel Macs are not currently supported).
 - **Optional CLIs:** Foreloop works out of the box as a standalone terminal in **Shell** with `zsh`. Install any official agent CLI (`codex`, `agy`, `claude`, `gemini`, `vibe`, `grok`, `openclaw`) on your `PATH` and sign in through that CLI's own flow to enable its Space.
 
-### Install the Signed & Notarized Release (`v0.1.9`)
-1. Download `Foreloop-v0.1.9.zip` and `Foreloop-v0.1.9.zip.sha256` from the [latest GitHub Release](https://github.com/obileonardo/foreloop-oss/releases/latest).
+### Install the Signed & Notarized Release (`v0.1.10`)
+1. Download `Foreloop-v0.1.10.zip` and `Foreloop-v0.1.10.zip.sha256` from the [latest GitHub Release](https://github.com/obileonardo/foreloop-oss/releases/latest).
 2. Verify the SHA-256 digest before extracting:
 
 ```sh
-shasum -a 256 -c Foreloop-v0.1.9.zip.sha256
+shasum -a 256 -c Foreloop-v0.1.10.zip.sha256
 ```
 
-3. Double-click `Foreloop-v0.1.9.zip` in Finder and drag `Foreloop.app` into `/Applications` (or `~/Applications`).
+3. Double-click `Foreloop-v0.1.10.zip` in Finder and drag `Foreloop.app` into `/Applications` (or `~/Applications`).
 4. Launch Foreloop. Official releases are Developer ID signed, hardened-runtime enabled, stapled, and notarized by Apple.
 
 ### In-App HTTPS Updates & Rollback
@@ -397,10 +397,10 @@ Requires **macOS 14+ (Apple Silicon)**, **Swift 6.2+** (tested on **Swift 6.4** 
 git clone https://github.com/obileonardo/foreloop-oss.git
 cd foreloop-oss/pilot
 
-# Run all 323 ForeloopCore unit and integration tests
+# Run all 381 ForeloopCore unit and integration tests
 make test
 
-# Verify localization parity across en, es, fr, and zh-Hans (856 keys each)
+# Verify localization parity across en, es, fr, and zh-Hans (1,475 keys each)
 python3 scripts/check-localizations.py
 
 # Build and launch an isolated ad hoc development app ("Foreloop Test")
@@ -409,7 +409,7 @@ open build/ForeloopPilot.app
 ```
 
 - **Safe contributor isolation:** `make bundle` builds **Foreloop Test** (`com.elvisobi.foreloop.pilot.test`, isolated data directory `~/Library/Application Support/Foreloop Test`) so local development never touches an installed daily app.
-- **Hardened & notarized release builds:** `make release-build TAG=v0.1.9` builds an optimized hardened-runtime daily bundle with `LICENSE` and `THIRD_PARTY_NOTICES.md` inside `Foreloop.app/Contents/Resources/`; `make release TAG=v0.1.9` also notarizes, staples, Gatekeeper-checks, and checksums the archive.
+- **Hardened & notarized release builds:** `make release-build TAG=v0.1.10` builds an optimized hardened-runtime daily bundle with `LICENSE` and `THIRD_PARTY_NOTICES.md` inside `Foreloop.app/Contents/Resources/`; `make release TAG=v0.1.10` also notarizes, staples, Gatekeeper-checks, and checksums the archive.
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the complete contributor engineering guide.
 
@@ -468,11 +468,11 @@ pilot/
   Package.swift              SwiftPM manifest (ForeloopCore, ForeloopPTY, ForeloopPilot)
   Package.resolved           Pinned dependency revisions (libghostty-spm, DisplayLink)
   Makefile                   test, build, bundle, run, probe, release-build, release
-  Localization/              en, es, fr, zh-Hans .lproj string tables (856 keys each)
+  Localization/              en, es, fr, zh-Hans .lproj string tables (1,475 keys each)
   Sources/ForeloopCore/      Models, SQLite stores, safety guards, Channel delivery, updater
   Sources/ForeloopPTY/       Minimal C PTY capture helper
   Sources/ForeloopPilot/     SwiftUI + AppKit app, 4 layouts, Ghostty integration, Metal shader
-  Tests/ForeloopCoreTests/   323 unit and integration tests (Swift Testing)
+  Tests/ForeloopCoreTests/   381 unit and integration tests (Swift Testing)
   scripts/                   Info.plist, entitlements, release script, localization parity check
 ```
 

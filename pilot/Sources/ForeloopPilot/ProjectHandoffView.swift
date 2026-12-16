@@ -5,7 +5,6 @@ struct ProjectHandoffView: View {
     @ObservedObject var model: PilotModel
     let project: RegisteredProject
     let style: WorkspaceStyle
-    @Environment(\.severanceProgramSize) private var programSize
     @Environment(\.severanceModalExpanded) private var expanded
     @State private var targetID = ""
     @State private var paths: String
@@ -40,105 +39,66 @@ struct ProjectHandoffView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                SurfaceTitle("Move \(project.name)", style: style, icon: .workflow)
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                WorkspaceMenuPicker(label: "Destination", selection: $targetID,
-                                    options: destinations.isEmpty
-                                        ? [.init(value: "", title: "No installed target Spaces")]
-                                        : destinations.map { space in
-                                            let fresh = space.id == model.activeSpaceID && model.handoffDraft == nil
-                                            return .init(value: space.id, title: space.definition.name + (fresh ? " · New tab" : ""))
-                                        },
-                                    style: style)
-                    .fixedSize()
-                if !style.onCRT {
-                    WorkspaceIconButton(icon: .close, label: "Close Handoff", style: style, size: 27) {
-                        model.workspaceSheet = nil
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
-            rule
+        SheetFrame(InterfaceLanguage.format("Move %@", project.name), icon: .workflow, height: expanded ? 620 : SheetHeight.tall, onClose: { model.closeSheet() }) {
+            WorkspacePicker(label: "Destination", selection: $targetID, options: destinations.isEmpty
+                ? [.init(value: "", title: InterfaceLanguage.text("No installed target Spaces"))]
+                : destinations.map { space in
+                    let fresh = space.id == model.activeSpaceID && model.handoffDraft == nil
+                    return .init(value: space.id, title: space.definition.name + (fresh ? " · " + InterfaceLanguage.text("New Tab") : ""))
+                })
+                .fixedSize()
+        } content: {
             HStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if !destinations.isEmpty { headroom }
-                        VStack(alignment: .leading, spacing: 6) {
-                            instrumentLabel("Context files", style: style)
-                            editor("Context files, one project-relative path per line", text: $paths, height: 88)
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            instrumentLabel("Handoff notes", style: style)
-                            editor("What should the next agent know?", text: $notes, height: 85)
-                            if let pane = sourcePane {
-                                Button("Add recent output") {
-                                    let excerpt = SessionSummaryOffer.excerpt(for: pane)
-                                    guard !excerpt.isEmpty else { error = "No terminal output available."; return }
-                                    notes += (notes.isEmpty ? "" : "\n\n") + "Recent terminal output (reference only)\n" + excerpt
-                                    addedOutput = true
-                                    error = nil
-                                }
-                                .disabled(addedOutput)
-                                .help("Append the current terminal excerpt to the notes for editing before preview.")
-                            }
-                        }
-                        Toggle("Include GitHub PR", isOn: $includePullRequest)
-                            .toggleStyle(.checkbox)
-                            .help("Look up open pull requests for this branch on GitHub when you preview.")
+                SheetPage {
+                    if !destinations.isEmpty { headroom }
+                    SheetSection("Context files") {
+                        WorkspaceEditor("Context files, one project-relative path per line", text: $paths, code: true).frame(height: 96)
                     }
-                    .font(style.uiFont(size: 12))
-                    .padding(16)
+                    SheetSection("Handoff notes") {
+                        WorkspaceEditor("What should the next agent know?", prompt: "What should the next agent know?", text: $notes).frame(height: 96)
+                        if let pane = sourcePane {
+                            WorkspaceButton("Add Recent Output") {
+                                let excerpt = SessionSummaryOffer.excerpt(for: pane)
+                                guard !excerpt.isEmpty else { error = "No terminal output available."; return }
+                                notes += (notes.isEmpty ? "" : "\n\n") + "Recent terminal output (reference only)\n" + excerpt
+                                addedOutput = true
+                                error = nil
+                            }
+                            .disabled(addedOutput)
+                            .workspaceHelp("Append the current terminal excerpt to the notes for editing before preview.")
+                        }
+                    }
+                    Toggle(isOn: $includePullRequest) { Text(verbatim: InterfaceLanguage.text("Include GitHub PR")) }
+                        .workspaceHelp("Look up open pull requests for this branch on GitHub when you preview.")
                 }
-                .frame(width: 264)
-                Rectangle().fill(style.border).frame(width: 1)
+                .frame(width: 280)
+                WorkspaceRule(.frame, vertical: true)
                 Group {
                     if let prepared {
-                        ScrollView {
-                            Text(verbatim: prepared.markdown)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                        }
+                        SheetText(text: prepared.markdown)
                     } else if preparing {
-                        ProgressView("Preparing context…").controlSize(.small)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        WorkspaceProgress(label: "Preparing context…")
                     } else {
-                        Text(freshTab ? "Review the handoff before opening a new tab.\nYour current session stays open."
-                             : "Preview the context before opening the target Space.")
-                            .font(style.uiFont(size: 13)).foregroundStyle(style.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        WorkspaceEmpty(icon: .workflow, title: "Preview Handoff",
+                                       message: freshTab ? "Review the handoff before opening a new tab. Your current session stays open."
+                                           : "Preview the context before opening the target Space.") { EmptyView() }
+                            .padding(style.gaps.group)
                     }
                 }
-                .background(style.terminal)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            rule
-            HStack(spacing: 10) {
-                if let error = error ?? model.handoffError {
-                    Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert)
-                } else if let prepared {
-                    Text("\(prepared.sources.count) files · ≈ \(((prepared.markdown.utf8.count + 3) / 4).formatted()) tokens"
-                         + (prepared.omitted.isEmpty ? "" : " · \(prepared.omitted.count) omitted"))
-                        .font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                }
-                Spacer(minLength: 0)
-                Button("Preview Handoff", action: prepare)
-                    .disabled(target == nil || preparing)
-                Button(freshTab ? "Open New Tab" : "Open in \(target?.definition.name ?? "Space")", action: open)
-                    .disabled(prepared == nil || target == nil)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 44)
+        } foot: {
+            SheetStatus(error ?? model.handoffError ?? prepared.map { packet in
+                InterfaceLanguage.format("%@ files", packet.sources.count.formatted()) + " · ≈ "
+                    + InterfaceLanguage.format("%@ tokens", ((packet.markdown.utf8.count + 3) / 4).formatted())
+                    + (packet.omitted.isEmpty ? "" : " · " + InterfaceLanguage.format("%@ omitted", packet.omitted.count.formatted()))
+            }, alert: error != nil || model.handoffError != nil)
+            WorkspaceButton("Preview Handoff", role: prepared == nil ? .primary : .secondary, action: prepare)
+                .disabled(target == nil || preparing)
+            WorkspaceButton(freshTab ? "Open New Tab" : InterfaceLanguage.format("Open in %@", target?.definition.name ?? "Space"),
+                            role: prepared == nil ? .secondary : .primary, action: open)
+                .disabled(prepared == nil || target == nil)
         }
-        .foregroundStyle(style.ink)
-        .background(style.sidebar)
-        .frame(width: min(expanded ? 940 : 740, programSize?.width ?? 740),
-               height: min(expanded ? 620 : 476, programSize?.height ?? 476))
         .onAppear {
             targetID = model.handoffDraft?.target ?? destinations.first(where: { $0.id != model.activeSpaceID })?.id
                 ?? destinations.first?.id ?? ""
@@ -147,7 +107,6 @@ struct ProjectHandoffView: View {
         .onChange(of: targetID) { _, _ in prepared = nil }
         .onChange(of: paths) { _, _ in prepared = nil }
         .onChange(of: notes) { _, _ in prepared = nil }
-        .onExitCommand { model.workspaceSheet = nil }
     }
 
     private var headroom: some View {
@@ -158,34 +117,22 @@ struct ProjectHandoffView: View {
                 return (space, percent)
             }
             .sorted { $0.1 == $1.1 ? $0.0.definition.name < $1.0.definition.name : $0.1 > $1.1 }
-            VStack(alignment: .leading, spacing: 5) {
-                instrumentLabel("Quota headroom", style: style)
+            SheetSection("Quota headroom") {
                 ForEach(readings, id: \.0.id) { space, percent in
-                    HStack(spacing: 5) {
+                    HStack(spacing: Gap.tight) {
                         Text(space.definition.name).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text("\(percent.formatted(.number.precision(.fractionLength(0))))% left").monospacedDigit()
+                        Text(verbatim: InterfaceLanguage.format("%@ left", (percent / 100).formatted(.percent.precision(.fractionLength(0))))).monospacedDigit()
                     }
                     .foregroundStyle(space.id == targetID ? style.ink : style.secondary)
                 }
                 if let target, !readings.contains(where: { $0.0.id == target.id }) {
-                    Text("No fresh quota for \(target.definition.name)").foregroundStyle(style.secondary).lineLimit(1)
+                    SheetNote(InterfaceLanguage.format("No fresh quota for %@", target.definition.name))
                 }
             }
-            .font(style.uiFont(size: 11))
-            .help("Based on the most-used quota window from each fresh provider sample.")
+            .font(style.uiFont(.label))
+            .workspaceHelp("Based on the most-used quota window from each fresh provider sample.")
         }
-    }
-
-    private func editor(_ label: String, text: Binding<String>, height: CGFloat) -> some View {
-        TextEditor(text: text)
-            .font(.system(size: 11.5, design: .monospaced))
-            .scrollContentBackground(.hidden)
-            .padding(5)
-            .frame(height: height)
-            .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-            .overlay { RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(style.border).allowsHitTesting(false) }
-            .accessibilityLabel(label)
     }
 
     private var contextPaths: [String] {
@@ -233,6 +180,4 @@ struct ProjectHandoffView: View {
         }
         _ = model.openHandoff(prepared, targetID: target.id, contextPaths: contextPaths)
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

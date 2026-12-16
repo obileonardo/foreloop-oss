@@ -46,7 +46,7 @@ body:
     id: build
     attributes:
       label: Foreloop version or commit
-      placeholder: Foreloop 0.1.9
+      placeholder: Foreloop 0.1.10
     validations:
       required: true
   - type: input

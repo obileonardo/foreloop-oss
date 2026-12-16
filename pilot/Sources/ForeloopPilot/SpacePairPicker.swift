@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ForeloopCore
 import SwiftUI
 
 struct SpacePairPicker: View {
@@ -12,48 +13,43 @@ struct SpacePairPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SurfaceTitle("Open Space Beside \(model.activeSpace.definition.name)", style: style, size: 15)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 18)
-            Divider().overlay(style.border)
+            DialogHeader(InterfaceLanguage.format("Open Space Beside %@", model.activeSpace.definition.name), icon: .columns, onClose: { model.closeSheet() })
             ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 4) {
+                WorkspaceScroll {
+                    VStack(spacing: 0) {
                         ForEach(choices) { space in
                             Button {
                                 model.showSpaceBeside(space.id)
                             } label: {
-                                HStack(spacing: 12) {
-                                    SpaceMark(spaceID: space.id, size: 16, iconStyle: style.look.icons)
-                                    Text(space.definition.name).font(style.uiFont(size: 13.5, weight: .medium))
-                                    Spacer()
-                                    Text(space.terminalStatus.label).font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
+                                HStack(spacing: Gap.inside) {
+                                    SpaceMark(spaceID: space.id, size: style.glyphs.control, iconStyle: style.look.icons)
+                                    Text(verbatim: space.definition.name).font(style.uiFont(.text, weight: .medium))
+                                    Spacer(minLength: Gap.close)
+                                    Text(verbatim: space.terminalStatus.label).font(style.uiFont(.label)).foregroundStyle(style.secondary)
                                 }
-                                .padding(.horizontal, 14).frame(height: 42)
-                                .contentShape(Rectangle())
-                                .overlay { Rectangle().strokeBorder(selected == space.id ? style.focus : .clear) }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(WorkspaceRowStyle(selected: selected == space.id))
                             .focused($focus, equals: space.id)
                             .keyboardShortcut(selected == space.id ? .defaultAction : nil)
                             .accessibilityAddTraits(selected == space.id ? .isSelected : [])
                             .id(space.id)
                         }
-                    }.padding(12)
+                    }
+                    .padding(.vertical, Gap.close)
                 }
                 .onChange(of: selected) { _, id in if let id { proxy.scrollTo(id) } }
             }
-            .frame(maxHeight: min(300, CGFloat(choices.count * 46 + 24)))
-            Divider().overlay(style.border)
+            .frame(maxHeight: min(SheetHeight.short, CGFloat(choices.count) * Height.row + Gap.close * 2))
+            WorkspaceRule(.frame)
             HStack {
                 Spacer()
-                Button("Cancel") { model.workspaceSheet = nil }
-                    .quietButton(style).keyboardShortcut(.cancelAction)
-            }.padding(.horizontal, 16).padding(.vertical, 12)
+                WorkspaceButton("Cancel", role: .quiet) { model.closeSheet() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, style.gaps.group).frame(height: Height.header)
         }
         .foregroundStyle(style.ink)
-        .background(style.onCRT ? SeveranceDossierPalette.body : style.elevated)
-        .frame(width: 420)
+        .background(style.sheetGround)
+        .frame(width: style.grid.confirm)
         .onAppear { selected = choices.first?.id; focus = selected }
         .onChange(of: focus) { _, id in if let id { selected = id } }
         .background {

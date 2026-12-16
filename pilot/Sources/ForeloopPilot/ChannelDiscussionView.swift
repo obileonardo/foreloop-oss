@@ -6,65 +6,47 @@ struct ChannelDiscussionView: View {
     let agents: [AgentProfile]
     let items: [Item]
     let style: WorkspaceStyle
-    @Binding var draft: String
     @Binding var parent: Item?
     let showOlder: (() -> Void)?
-    @FocusState private var editing: Bool
+    /// Puts the typing cursor in the note below.
+    let answer: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 15) {
-                        if let showOlder {
-                            Button(InterfaceLanguage.text("Earlier activity"), action: showOlder).quietButton(style)
+            if items.isEmpty {
+                WorkspaceEmpty(icon: .channel, title: "Nothing here yet", message: "Tasks, replies and handoffs will appear here.") { EmptyView() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { reader in
+                    WorkspaceScroll {
+                        LazyVStack(alignment: .leading, spacing: style.gaps.section) {
+                            if let showOlder {
+                                WorkspaceButton("Earlier activity", role: .quiet, action: showOlder).frame(maxWidth: .infinity)
+                            }
+                            ForEach(items) { item in
+                                row(item).id(item.id)
+                            }
                         }
-                        if items.isEmpty {
-                            Text(InterfaceLanguage.text("Tasks, replies and handoffs will appear here."))
-                                .foregroundStyle(style.secondary)
-                        }
-                        ForEach(items) { item in
-                            row(item).id(item.id)
-                        }
+                        .modifier(PageColumn())
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 15)
-                }
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: items.last?.id) { _, id in
-                    if let id, items.last?.kind == .note { reader.scrollTo(id, anchor: .bottom) }
+                    .defaultScrollAnchor(.bottom)
+                    .onChange(of: items.last?.id) { _, id in
+                        if let id, items.last?.kind == .note { reader.scrollTo(id, anchor: .bottom) }
+                    }
                 }
             }
-            .background(style.terminal)
-            SurfaceRule(style: style)
             if let parent {
-                HStack {
+                HStack(spacing: Gap.close) {
                     quote(parent.text.isEmpty ? title(parent) : parent.text)
-                    Spacer()
-                    WorkspaceIconButton(icon: .close, label: InterfaceLanguage.text("Cancel reply"), style: style,
-                                        size: 24) { self.parent = nil }
-                }
-                .padding(.horizontal, 13).padding(.vertical, 5)
-                .background(style.collaborationFill.opacity(0.08))
-            }
-            TextEditor(text: $draft).font(style.uiFont(size: 13)).scrollContentBackground(.hidden)
-                .accessibilityLabel(InterfaceLanguage.text("Channel note")).accessibilityIdentifier("channel.note")
-                .focused($editing)
-                .padding(style.onCRT ? 6 : 8).frame(height: style.onCRT ? 46 : 56).background(style.terminal)
-                .overlay(alignment: .topLeading) {
-                    if draft.isEmpty && !editing {
-                        Text(InterfaceLanguage.text("Channel note"))
-                            .font(style.uiFont(size: 13)).foregroundStyle(style.secondary)
-                            .padding(.horizontal, style.onCRT ? 11 : 13).padding(.top, style.onCRT ? 7 : 9)
-                            .allowsHitTesting(false).accessibilityHidden(true)
+                    WorkspaceIconButton(icon: .close, label: "Cancel reply", size: .small) {
+                        self.parent = nil
+                        InterfaceSounds.shared.play(.cancel)
                     }
                 }
-                .overlay { Rectangle().strokeBorder(editing ? style.collaborationFill : style.border, lineWidth: 1) }
-                .padding(.horizontal, 12).padding(.top, 8)
-            Text(InterfaceLanguage.text("Add note saves locally. Send asks the listed agents. Reply to a completed run to share its answer."))
-                .font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 26)
+                .padding(.horizontal, style.gaps.group).padding(.vertical, Gap.close)
+                .overlay(alignment: .top) { WorkspaceRule(.quiet) }
+            }
         }
-        .font(style.uiFont(size: 12))
     }
 
     private func title(_ item: Item) -> String {
@@ -78,45 +60,49 @@ struct ChannelDiscussionView: View {
     }
 
     private func quote(_ text: String) -> some View {
-        Text(verbatim: text).font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-            .lineLimit(2).padding(.leading, 8)
-            .padding(.vertical, 4)
+        Text(verbatim: text).font(style.uiFont(.text)).foregroundStyle(style.secondary)
+            .lineLimit(2).padding(.leading, Gap.inside)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(style.collaborationFill.opacity(0.055))
-            .overlay(alignment: .leading) { Rectangle().fill(style.accent).frame(width: 2) }
+            .quoteMark(style)
     }
 
     private func row(_ item: Item) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Gap.inside) {
             if let agent = agents.first(where: { $0.id == item.agent }) {
-                AgentPortrait(portrait: agent.displayedPortrait, style: style, size: 32)
+                AgentPortrait(portrait: agent.displayedPortrait, style: style, size: PortraitSize.row)
             } else {
-                CapsaGlyph(icon: item.kind == .note ? .channel : .activity, style: style.look.icons, size: 15)
-                    .foregroundStyle(style.collaborationInk)
-                    .frame(width: 30, height: 30).background(style.collaborationFill).accessibilityHidden(true)
+                CapsaGlyph(icon: item.kind == .note ? .pencil : .activity, size: style.glyphs.control)
+                    .foregroundStyle(style.secondary)
+                    .frame(width: PortraitSize.row, height: PortraitSize.row)
+                    .background { style.controlOutline.strokeBorder(style.quietRule, lineWidth: LineWeight.rule) }
+                    .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(verbatim: title(item)).font(style.uiFont(size: 12.5, weight: .semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: Gap.close) {
+                HStack(spacing: Gap.close) {
+                    Text(verbatim: title(item)).font(style.uiFont(.text, weight: .semibold)).lineLimit(1)
                     if let status = item.status {
-                        Text(InterfaceLanguage.text(status)).font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
+                        let state = ChannelStore.Run.State(rawValue: status)
+                        WorkspaceTag(text: ChannelStore.Ticket.State(rawValue: status)?.title ?? InterfaceLanguage.text(status), icon: state?.sign.icon, alert: state == .failed)
                     }
-                    Spacer()
+                    Spacer(minLength: Gap.close)
                     Text(item.date, format: .dateTime.month().day().hour().minute())
-                        .foregroundStyle(style.secondary).font(style.uiFont(size: 11))
-                    Button(InterfaceLanguage.text("Reply")) {
+                        .foregroundStyle(style.secondary).font(style.uiFont(.label)).monospacedDigit()
+                    WorkspaceButton("Reply", role: .quiet, size: .small) {
                         InterfaceSounds.shared.play(.reply)
                         parent = item
-                        editing = true
+                        answer()
                     }
-                    .quietButton(style).accessibilityIdentifier("reply." + item.id)
+                    .accessibilityIdentifier("reply." + item.id)
+                    .padding(.trailing, -Gap.close)
                 }
+                .frame(height: Height.small)
                 if let source = item.quote, !source.isEmpty { quote(source) }
                 if !item.text.isEmpty {
-                    Text(verbatim: item.text).font(style.uiFont(size: 13)).textSelection(.enabled)
-                        .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: item.text).font(style.uiFont(.text)).textSelection(.enabled)
+                        .lineSpacing(style.scale.lineSpacing(.text)).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+        .controls(about: [title(item), item.text].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }

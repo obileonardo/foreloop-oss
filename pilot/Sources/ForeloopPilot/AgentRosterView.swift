@@ -10,6 +10,7 @@ struct AgentRosterView: View {
     @State private var contextPaths = ""
     @State private var writeFolders = ""
     @State private var budget = ""
+    @State private var dealt: AgentProfile.Portrait?
     @State private var showArchived = false
     @State private var error: String?
     @State private var starter: AgentProfile?
@@ -26,279 +27,341 @@ struct AgentRosterView: View {
     }
 
     private var source: AgentProfile? { model.agentRoster.profiles.first { $0.id == selected } }
+    private var missingContext: [String] {
+        guard model.activeProjectPath != NSHomeDirectory(), model.activeProjectPath != "/" else { return [] }
+        let paths = contextPaths.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        return AgentProfile.missing(paths, in: URL(fileURLWithPath: model.activeProjectPath))
+    }
+    private var edit: AgentDraft { .init(profile: draft, contextPaths: contextPaths, writeFolders: writeFolders, budget: budget, dealt: dealt) }
+
+    private var unnamed: Bool { draft.name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var archived: Int { model.agentRoster.profiles.count { $0.archivedAt != nil } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle(InterfaceLanguage.text("Agents"), style: style, icon: .agents)
-                Spacer()
-                if !seats.isEmpty {
-                    Menu(InterfaceLanguage.text("Templates")) {
-                        ForEach(seats) { seat in Button(seat.name) { load(seat.draft, existing: false) } }
-                    }.fixedSize()
-                }
-                Button(InterfaceLanguage.text("New Agent")) {
-                    filter = ""
-                    load(nil)
-                    InterfaceSounds.shared.play(.newAgent)
-                }.accessibilityIdentifier("agent.new")
+        WorkspacePage(title: "Agents", icon: .agents) {
+            WorkspaceTabs(label: "Agent", selection: Binding(get: { showPolicy }, set: { value in
+                showPolicy = value
+                InterfaceSounds.shared.play(value ? .agentPolicy : .profile)
+            }), options: [.init(value: false, title: InterfaceLanguage.text("Profile"), identifier: "agent.profile"),
+                          .init(value: true, title: InterfaceLanguage.text("Context and permissions"), identifier: "agent.policy")])
+        } actions: {
+            WorkspaceButton("New Agent", icon: .plus) {
+                filter = ""
+                load(nil)
+                InterfaceSounds.shared.play(.newAgent)
             }
-            .padding(.horizontal, 16).frame(height: style.pageHeaderHeight)
-            rule
-            HStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    HStack {
-                        instrumentLabel(InterfaceLanguage.text("Saved agents"), style: style)
-                        Spacer(minLength: 4)
-                        Text(profiles.count.formatted()).font(style.monoFont(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 14)
-                    TextField(InterfaceLanguage.text("Find an agent"), text: $filter)
-                        .workspaceField(style).padding(.horizontal, 12)
-                    rule
-                    ScrollView {
-                        if profiles.isEmpty && !filter.isEmpty {
-                            Text(InterfaceLanguage.text("No matching agents")).foregroundStyle(style.secondary).padding(12)
-                        } else if profiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                AgentPortrait(portrait: draft.displayedPortrait, style: style, size: 48)
-                                Text(verbatim: draft.name.isEmpty ? InterfaceLanguage.text("New Agent") : draft.name)
-                                    .font(style.uiFont(size: 16, weight: .semibold)).lineLimit(2)
-                                Text(InterfaceLanguage.text("Save an agent to reuse its role and instructions across projects."))
-                                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-                                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(15)
-                        } else {
-                            LazyVStack(spacing: 2) { ForEach(profiles, content: row) }
-                                .padding(.horizontal, 10)
-                        }
-                    }
-                    Toggle(InterfaceLanguage.text("Show archived"), isOn: $showArchived)
-                        .font(style.uiFont(size: 11.5)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
-                }
-                .padding(.vertical, 12).frame(width: 222)
-                Rectangle().fill(style.border).frame(width: 1)
-                GeometryReader { geometry in profileSheet(geometry.size) }
-                    .background(style.pageGround)
-            }
-            rule
-            HStack(spacing: 9) {
-                Button(InterfaceLanguage.text(showPolicy ? "Profile" : "Context and permissions")) {
-                    showPolicy.toggle()
-                    InterfaceSounds.shared.play(showPolicy ? .agentPolicy : .profile)
-                }
-                .accessibilityIdentifier("agent.policy")
-                if let error = error ?? model.agentError {
-                    Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert).lineLimit(2)
-                }
-                Spacer()
-                if let source {
-                    Button(InterfaceLanguage.text(source.archivedAt == nil ? "Archive" : "Restore")) {
-                        model.setAgentArchived(source.id, archived: source.archivedAt == nil)
-                        InterfaceSounds.shared.play(source.archivedAt == nil ? .archive : .restore)
-                        if source.archivedAt == nil { load(nil) }
-                    }
-                    Button(InterfaceLanguage.text("Duplicate")) { duplicate(source.id) }
-                }
-                AgentActionButton(title: InterfaceLanguage.text("Save Agent"), kind: .primary, style: style, action: save)
-                    .accessibilityIdentifier("agent.save")
-                    .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .padding(.horizontal, 16).frame(height: 46)
+            .accessibilityIdentifier("agent.new")
+        } side: {
+            list
+        } content: {
+            GeometryReader { geometry in profileSheet(geometry.size) }
+        } foot: {
+            foot
         }
-        .foregroundStyle(style.ink).background(style.pageRail)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: edit) { _, edit in
+            model.agentDrafts.keep(edit, for: source)
+            error = nil
+        }
         .task {
-            load(profiles.first)
+            load(model.agentDrafts.last.map { id in model.agentRoster.profiles.first { $0.id == id } } ?? profiles.first)
             let templates = model.workMethodTemplates
             seats = (try? await Task.detached { try WorkMethodProject.seats(in: templates) }.value) ?? []
         }
         .onExitCommand(perform: close)
     }
 
-    private func profileSheet(_ size: CGSize) -> some View {
-        let compact = size.height < 553 || size.width < 883
-        let inset: CGFloat = compact ? 16 : 30
-        return ScrollView {
-            VStack(alignment: .leading, spacing: compact ? 11 : 18) {
-                if showPolicy {
-                    HStack(spacing: compact ? 17 : 36) {
-                        PortraitIdentity(agent: draft, style: style, compact: compact, animated: model.workspaceSheet == .agents)
-                        Rectangle().fill(style.rim).frame(width: 1)
-                        VStack(alignment: .leading, spacing: compact ? 10 : 18) {
-                            editor("Extra context files", text: $contextPaths, height: compact ? 46 : 80)
-                            editor("Writable project folders", text: $writeFolders, height: compact ? 46 : 80)
-                        }
+    // MARK: The list
+
+    private var list: some View {
+        VStack(spacing: 0) {
+            WorkspaceSearchField("Find an agent", text: $filter).padding(Gap.inside)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    // An agent that is not saved yet is still where you are, so the list says so.
+                    if selected == nil, filter.isEmpty {
+                        row(draft, name: draft.name.isEmpty ? InterfaceLanguage.text("New Agent") : draft.name,
+                            note: InterfaceLanguage.text("Not saved yet"), active: true) {}
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    PortraitEditor(agent: $draft, style: style, compact: compact, animated: model.workspaceSheet == .agents)
-                }
-                rule
-                if showPolicy {
-                    policy(compact: compact)
-                } else {
-                    if selected == nil { starters }
-                    identityFields
-                    editor("Instructions", text: $draft.instructions, height: max(86, min(212,
-                        size.height - (compact ? 344 : 475) - (selected == nil ? 60 : 0))))
+                    ForEach(profiles) { agent in
+                        let active = selected == agent.id
+                        let unsaved = active ? edit.differs(from: agent) : model.agentDrafts.draft(agent.id) != nil
+                        row(active ? draft : agent, name: agent.name,
+                            note: unsaved ? InterfaceLanguage.text("Unsaved changes") : agent.archivedAt != nil ? InterfaceLanguage.text("Archived")
+                                : agent.role.isEmpty ? platformName(agent.platformID) : agent.role, active: active) {
+                            if selected != agent.id { load(agent); InterfaceSounds.shared.play(.profile) }
+                        }
+                        .accessibilityIdentifier("agent.row." + agent.name)
+                    }
+                    if profiles.isEmpty {
+                        Text(InterfaceLanguage.text(filter.isEmpty ? "Save an agent to reuse its role and instructions across projects." : "No matching agents"))
+                            .font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text)).foregroundStyle(style.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(Gap.inside)
+                    }
                 }
             }
-            .frame(maxWidth: 940, alignment: .leading)
-            .padding(inset)
-            .frame(maxWidth: .infinity)
+            if archived > 0 {
+                WorkspaceRule(.quiet)
+                Toggle(InterfaceLanguage.text("Show archived"), isOn: $showArchived)
+                    .toggleStyle(WorkspaceToggleStyle(kind: .check))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Gap.inside).frame(height: Height.bar)
+            }
+        }
+    }
+
+    private func platformName(_ id: String) -> String { model.spaces.first { $0.id == id }?.definition.name ?? id.capitalized }
+
+    private func row(_ agent: AgentProfile, name: String, note: String, active: Bool, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: Gap.inside) {
+                AgentPortrait(portrait: agent.displayedPortrait, style: style, size: PortraitSize.row)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: name).font(style.uiFont(.text, weight: .semibold)).lineLimit(1)
+                    Text(verbatim: note).font(style.uiFont(.label)).foregroundStyle(style.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(WorkspaceRowStyle(selected: active, tall: true))
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: The foot
+
+    @ViewBuilder private var foot: some View {
+        if let source {
+            WorkspaceButton(source.archivedAt == nil ? "Archive" : "Restore", role: .quiet) {
+                model.setAgentArchived(source.id, archived: source.archivedAt == nil)
+                InterfaceSounds.shared.play(source.archivedAt == nil ? .archive : .restore)
+                if source.archivedAt == nil { load(nil) }
+            }
+            WorkspaceButton("Duplicate", role: .quiet) { duplicate(source.id) }
+        }
+        Spacer(minLength: Gap.close)
+        if let error = error ?? model.agentError {
+            Text(error).font(style.uiFont(.text)).foregroundStyle(style.alert).lineLimit(2).multilineTextAlignment(.trailing)
+        } else if unnamed {
+            Text(InterfaceLanguage.text("Name the agent to save it.")).font(style.uiFont(.text)).foregroundStyle(style.secondary).lineLimit(1)
+        }
+        if edit.differs(from: source) {
+            WorkspaceButton("Discard") {
+                model.agentDrafts.discard(selected)
+                load(source)
+            }
+            .accessibilityIdentifier("agent.discard")
+        }
+        WorkspaceButton("Save Agent", role: .primary, action: save)
+            .accessibilityIdentifier("agent.save")
+            .disabled(unnamed)
+    }
+
+    // MARK: The profile
+
+    private func profileSheet(_ size: CGSize) -> some View {
+        let compact = size.height < 613 || size.width < 883
+        let tight = size.height < 500
+        let margin = compact ? style.gaps.group : style.gaps.page
+        let sheet = VStack(alignment: .leading, spacing: tight ? Gap.close : compact ? Gap.inside : style.gaps.section) {
+            if showPolicy { policy(compact: compact) } else { profile(compact: compact, tight: tight, width: min(style.grid.content, size.width - 2 * margin)) }
+        }
+        .frame(maxWidth: style.grid.content, alignment: .leading)
+        .padding(.horizontal, margin).padding(.vertical, tight ? Gap.close : compact ? Gap.inside : margin)
+        .frame(maxWidth: .infinity)
+        // The writing fields take whatever room is left. Where even their least height does not fit, the sheet scrolls.
+        return ViewThatFits(in: .vertical) {
+            sheet.frame(maxHeight: .infinity, alignment: .top)
+            WorkspaceScroll { sheet }.scrollIndicators(.visible)
         }
         .id(showPolicy)
     }
 
-    private var identityFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 5) {
-                    instrumentLabel(InterfaceLanguage.text("Agent name"), style: style)
-                    TextField(InterfaceLanguage.text("Agent name"), text: $draft.name)
-                        .workspaceField(style).accessibilityIdentifier("agent.name")
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    instrumentLabel(InterfaceLanguage.text("Role"), style: style)
-                    TextField(InterfaceLanguage.text("Role"), text: $draft.role).workspaceField(style)
-                }
-            }
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 5) {
-                    instrumentLabel(InterfaceLanguage.text("Platform"), style: style)
-                    WorkspaceMenuPicker(label: InterfaceLanguage.text("Platform"), selection: Binding(
-                        get: { draft.platformID },
-                        set: { if draft.platformID != $0 { draft.platformID = $0; draft.model = ""; showModels = false } }
-                    ),
-                                        options: model.spaces.filter { $0.id != "shell" }.map {
-                                            .init(value: $0.id, title: $0.definition.name)
-                                        }, style: style, showsLabel: false, fillWidth: true)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    instrumentLabel(InterfaceLanguage.text("Default model"), style: style)
-                    HStack(spacing: 6) {
-                        AgentModelPicker(platform: draft.platformID,
-                                         binary: model.spaces.first { $0.id == draft.platformID }?.resolution.binaryPath,
-                                         profiles: model.agentRoster.profiles, value: $draft.model, style: style)
-                            .id(draft.platformID)
-                        Button(InterfaceLanguage.text(showModels ? "Hide models" : "Saved models")) {
-                            showModels.toggle()
-                            InterfaceSounds.shared.play(showModels ? .modelList : .fold)
-                        }
-                        .quietButton(style).fixedSize().accessibilityIdentifier("agent.models")
-                    }
-                }
-            }
+    @ViewBuilder private func profile(compact: Bool, tight: Bool, width: CGFloat) -> some View {
+        if selected == nil { starters }
+        PortraitEditor(agent: $draft, style: style, compact: compact, animated: model.workspaceSheet == .agents)
+        WorkspaceRule(.quiet)
+        let layout = compact ? AnyLayout(HStackLayout(alignment: .top, spacing: style.gaps.group)) : AnyLayout(VStackLayout(alignment: .leading, spacing: style.gaps.group))
+        layout {
+            // Beside the writing field on a small window, the four fields take the larger share.
+            identityFields(tight: tight).frame(width: compact ? (width * 0.66).rounded() : nil)
             if showModels {
-                SavedModelsView(profiles: profiles, platform: draft.platformID,
-                                provider: model.spaces.first { $0.id == draft.platformID }?.definition.name ?? draft.platformID,
+                SavedModelsView(profiles: profiles, platform: draft.platformID, provider: platformName(draft.platformID),
                                 current: draft.model, style: style) {
                     draft.model = $0
                     showModels = false
                 }
                 .id(draft.platformID)
+                .frame(minHeight: Self.writing, maxHeight: .infinity, alignment: .top)
+            } else {
+                writing("Instructions", prompt: "What it should do, what to check, and how to report back.", text: $draft.instructions, tight: tight)
             }
         }
     }
 
-    private func policy(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            instrumentLabel(InterfaceLanguage.text("Run policy"), style: style)
-            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
-                      alignment: .leading, spacing: compact ? 9 : 15) {
-                Toggle(InterfaceLanguage.text("Allow shell commands"), isOn: $draft.permissions.shell)
-                Toggle(InterfaceLanguage.text("Allow network"), isOn: $draft.permissions.network)
-                Toggle(InterfaceLanguage.text("Allow computer use"), isOn: $draft.permissions.computerUse)
-                Toggle(InterfaceLanguage.text("Allow local commits"), isOn: $draft.permissions.commit)
-                Toggle(InterfaceLanguage.text("Allow approved pushes"), isOn: $draft.permissions.push)
-            }
-            rule
-            HStack(spacing: 12) {
-                instrumentLabel(InterfaceLanguage.text("Budget percent"), style: style)
-                TextField(InterfaceLanguage.text("Budget percent"), text: $budget).workspaceField(style)
-                    .frame(width: 150)
-                if !budget.isEmpty {
-                    Text(InterfaceLanguage.text("Managed runs pause for approval when the provider cannot measure this agent’s share."))
-                        .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
+    /// The least height a writing field keeps: its label and four lines.
+    private static let writing: CGFloat = 108
+
+    private func writing(_ label: String, prompt: String, text: Binding<String>, code: Bool = false, tight: Bool = false) -> some View {
+        let minHeight: CGFloat = tight ? 96 : Self.writing
+        return field(label) { WorkspaceEditor(label, prompt: prompt, text: text, code: code) }
+            .frame(minHeight: minHeight, idealHeight: minHeight, maxHeight: .infinity)
+    }
+
+    private func field(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Gap.tight) {
+            FieldLabel(label)
+            content()
+        }
+    }
+
+    private func identityFields(tight: Bool) -> some View {
+        let platform = field("Platform") {
+            WorkspacePicker(label: InterfaceLanguage.text("Platform"), selection: Binding(
+                get: { draft.platformID },
+                set: { if draft.platformID != $0 { draft.platformID = $0; draft.model = ""; showModels = false } }
+            ), options: model.spaces.filter { $0.id != "shell" }.map {
+                                    .init(value: $0.id, title: $0.definition.name)
+                                }, showsLabel: false, fills: true)
+        }
+        let defaultModel = field("Default model") {
+            HStack(spacing: Gap.close) {
+                AgentModelPicker(platform: draft.platformID,
+                                 binary: model.spaces.first { $0.id == draft.platformID }?.resolution.binaryPath,
+                                 profiles: model.agentRoster.profiles, value: $draft.model, style: style)
+                    .id(draft.platformID)
+                WorkspaceIconButton(icon: .rows, label: showModels ? "Hide models" : "Saved models", role: .secondary, selected: showModels) {
+                    showModels.toggle()
+                    InterfaceSounds.shared.play(showModels ? .modelList : .fold)
                 }
+                .accessibilityIdentifier("agent.models")
+            }
+        }
+        return VStack(alignment: .leading, spacing: tight ? Gap.close : Gap.inside) {
+            HStack(spacing: style.gaps.group) {
+                field("Agent name") { WorkspaceField("", text: $draft.name, name: "Agent name").accessibilityIdentifier("agent.name") }
+                field("Role") { WorkspaceField("", text: $draft.role, name: "Role") }
+            }
+            HStack(spacing: style.gaps.group) {
+                platform
+                defaultModel
             }
         }
     }
 
-    private func row(_ agent: AgentProfile) -> some View {
-        let active = selected == agent.id
-        return Button { if selected != agent.id { load(agent); InterfaceSounds.shared.play(.profile) } } label: {
-            HStack(spacing: 10) {
-                AgentPortrait(portrait: active ? draft.displayedPortrait : agent.displayedPortrait, style: style, size: 41)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: agent.name).font(style.uiFont(size: 13.5, weight: .semibold))
-                        .foregroundStyle(active ? style.collaborationInk : style.ink).lineLimit(1)
-                    Text(agent.archivedAt != nil ? InterfaceLanguage.text("Archived") : (agent.role.isEmpty ? agent.platformID.capitalized : agent.role))
-                        .font(style.uiFont(size: 12)).foregroundStyle(active ? style.collaborationInk : style.secondary).lineLimit(1)
+    // MARK: Context and permissions
+
+    @ViewBuilder private func policy(compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: compact ? style.gaps.group : style.gaps.page) {
+            PortraitIdentity(agent: draft, style: style, compact: compact, animated: model.workspaceSheet == .agents)
+            VStack(alignment: .leading, spacing: Gap.inside) {
+                field("Extra context files") { WorkspaceEditor("Extra context files", prompt: "One path on each line, such as Docs/Guide.md", text: $contextPaths, code: true) }
+                if !missingContext.isEmpty {
+                    Text(InterfaceLanguage.format("Not in this project: %@", ListFormatter.localizedString(byJoining: missingContext)))
+                        .font(style.uiFont(.label)).foregroundStyle(style.alert).lineLimit(2)
+                        .accessibilityIdentifier("agent.context.missing")
                 }
-                Spacer(minLength: 0)
+                field("Writable project folders") { WorkspaceEditor("Writable project folders", prompt: "One folder on each line, such as Sources", text: $writeFolders, code: true) }
             }
-            .padding(.vertical, 7).padding(.horizontal, 8)
-            .background(active ? style.collaborationFill : .clear, in: .rect(cornerRadius: style.controlRadius))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).surfaceFocusRing(style)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .frame(minHeight: compact ? 172 : 260, idealHeight: compact ? 172 : 260, maxHeight: .infinity)
+        SectionHeader("What it may do")
+        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+                  alignment: .leading, spacing: compact ? Gap.close : Gap.inside) {
+            Toggle(InterfaceLanguage.text("Allow shell commands"), isOn: $draft.permissions.shell)
+            Toggle(InterfaceLanguage.text("Allow network"), isOn: $draft.permissions.network)
+            Toggle(InterfaceLanguage.text("Allow computer use"), isOn: $draft.permissions.computerUse)
+            Toggle(InterfaceLanguage.text("Allow local commits"), isOn: $draft.permissions.commit)
+            Toggle(InterfaceLanguage.text("Allow approved pushes"), isOn: $draft.permissions.push)
+        }
+        HStack(spacing: Gap.inside) {
+            FieldLabel("Budget percent").fixedSize()
+            WorkspaceField("No limit", text: $budget, name: "Budget percent").frame(width: 120)
+            if !budget.isEmpty {
+                Text(InterfaceLanguage.text("Managed runs pause for approval when the provider cannot measure this agent’s share."))
+                    .font(style.uiFont(.label)).foregroundStyle(style.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
-    private func editor(_ label: String, text: Binding<String>, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            instrumentLabel(InterfaceLanguage.text(label), style: style)
-            TextEditor(text: text)
-                .font(style.monoFont(size: 13)).lineSpacing(3).scrollContentBackground(.hidden)
-                .padding(9).frame(height: height)
-                .background(style.elevated, in: .rect(cornerRadius: style.controlRadius))
-                .overlay { RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(style.collaborationFill.opacity(0.55)) }
-                .accessibilityLabel(InterfaceLanguage.text(label))
-        }
-    }
+    // MARK: Starting points
 
+    /// Four ready agents and every Work Method seat, to begin from. Choosing one over writing of your own asks first.
     private var starters: some View {
-        HStack(spacing: 8) {
-            ForEach(AgentProfile.Avatar.allCases) { preset in
-                let role = switch preset {
-                case .terminal: InterfaceLanguage.text("Builder")
-                case .review: InterfaceLanguage.text("Reviewer")
-                case .research: InterfaceLanguage.text("Researcher")
-                case .release: InterfaceLanguage.text("Release manager")
-                }
-                var template: AgentProfile {
-                    var value = AgentProfile()
-                    value.avatar = preset
-                    value.role = role
-                    value.instructions = InterfaceLanguage.text(starterInstructions(preset))
-                    return value
-                }
-                Button {
-                    draft.avatar = preset
-                    starter = template
-                    draft.role = role
-                    draft.instructions = template.instructions
-                    InterfaceSounds.shared.play(.starter)
-                } label: {
-                    HStack(spacing: 6) {
-                        AgentPortrait(portrait: template.displayedPortrait, style: style, size: 30)
-                        Text(role).lineLimit(2).font(style.uiFont(size: 12, weight: .medium))
+        ViewThatFits(in: .horizontal) {
+            if !style.scale.compact { starterRow(faces: true) }
+            starterRow(faces: false)
+            starterRow(faces: false, heading: false)
+            // Longer words in a small window: the same choices in one list.
+            WorkspaceMenuButton("Start from", size: .large) {
+                AgentProfile.Avatar.allCases.map { preset in PickerMenuItem(title: starterRole(preset), selected: chosen(preset)) { start(with: preset) } }
+                    + (seats.isEmpty ? [] : [.separator()]) + seatItems
+            } label: { Text(InterfaceLanguage.text("Start from")) }
+        }
+    }
+
+    private func chosen(_ preset: AgentProfile.Avatar) -> Bool {
+        starter?.avatar == preset && draft.role == starter?.role && draft.instructions == starter?.instructions
+    }
+
+    private func start(with preset: AgentProfile.Avatar) {
+        replace {
+            draft.avatar = preset
+            draft.role = starterRole(preset)
+            draft.instructions = InterfaceLanguage.text(starterInstructions(preset))
+            starter = draft
+            InterfaceSounds.shared.play(.starter)
+        }
+    }
+
+    private var seatItems: [NSMenuItem] {
+        seats.map { seat in PickerMenuItem(title: seat.name, selected: false) { start(from: seat.draft) } }
+    }
+
+    /// A small window leaves out the faces, then the heading, before it cuts a word.
+    private func starterRow(faces: Bool, heading: Bool = true) -> some View {
+        HStack(spacing: Gap.close) {
+            if heading { FieldLabel("Start from").fixedSize() }
+            SharedRoomRow(spacing: Gap.close) {
+                ForEach(AgentProfile.Avatar.allCases) { preset in
+                    Button { start(with: preset) } label: {
+                        HStack(spacing: Gap.close) {
+                            if faces { AgentPortrait(portrait: starterFace(preset), style: style, size: PortraitSize.tag) }
+                            Text(starterRole(preset)).fixedSize()
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                    .padding(.horizontal, 4)
-                    .background(style.collaborationFill.opacity(starter?.avatar == preset ? 0.16 : 0.035))
-                    .overlay { RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(starter?.avatar == preset ? style.collaborationFill : style.rim) }
-                    .contentShape(Rectangle())
+                    .buttonStyle(WorkspaceButtonStyle(size: .large, selected: chosen(preset), fills: true))
+                    .accessibilityAddTraits(chosen(preset) ? .isSelected : [])
+                    .accessibilityHint(InterfaceLanguage.text("Start from"))
+                    .accessibilityIdentifier("agent.starter." + preset.rawValue)
                 }
-                .buttonStyle(.plain).surfaceFocusRing(style)
-                .accessibilityIdentifier("agent.starter." + preset.rawValue)
+            }
+            if !seats.isEmpty {
+                WorkspaceMenuButton("Templates", size: .large) { seatItems } label: { Text(InterfaceLanguage.text("More")) }
             }
         }
-        .disabled((!draft.role.isEmpty || !draft.instructions.isEmpty) && (draft.role != starter?.role || draft.instructions != starter?.instructions))
+    }
+
+    private func starterFace(_ preset: AgentProfile.Avatar) -> AgentProfile.Portrait {
+        var agent = AgentProfile()
+        agent.avatar = preset
+        return agent.displayedPortrait
+    }
+
+    private func starterRole(_ preset: AgentProfile.Avatar) -> String {
+        switch preset {
+        case .terminal: InterfaceLanguage.text("Builder")
+        case .review: InterfaceLanguage.text("Reviewer")
+        case .research: InterfaceLanguage.text("Researcher")
+        case .release: InterfaceLanguage.text("Release manager")
+        }
+    }
+
+    /// Does it at once, unless it would write over a role or instructions typed here.
+    private func replace(_ change: @escaping () -> Void) {
+        let typed = !draft.role.isEmpty || !draft.instructions.isEmpty
+        guard typed, draft.role != starter?.role || draft.instructions != starter?.instructions else { return change() }
+        _ = model.ask(WorkspaceConfirmation(title: "Replace what you wrote?", message: "The role and instructions here have not been saved.",
+                                            confirmTitle: "Replace", confirm: change))
     }
 
     private func starterInstructions(_ preset: AgentProfile.Avatar) -> String {
@@ -310,22 +373,39 @@ struct AgentRosterView: View {
         }
     }
 
-    private func load(_ profile: AgentProfile?, existing: Bool = true) {
+    /// Opens a saved agent, or a new one, with any edits to it that were not saved.
+    private func load(_ profile: AgentProfile?) {
+        let edit = model.agentDrafts.open(profile)
         showModels = false
         showPolicy = false
         starter = nil
-        selected = existing ? profile?.id : nil
-        draft = profile ?? AgentProfile()
-        contextPaths = draft.contextFiles.joined(separator: "\n")
-        writeFolders = draft.permissions.writeFolders.joined(separator: "\n")
-        budget = draft.budgetPercent.map(String.init) ?? ""
+        selected = profile?.id
+        draft = edit.profile
+        contextPaths = edit.contextPaths
+        writeFolders = edit.writeFolders
+        budget = edit.budget
+        dealt = edit.dealt
+        if profile == nil, draft.portrait == nil, draft.avatar == .terminal {
+            dealt = .dealt(beside: model.agentRoster.profiles.map(\.displayedPortrait))
+            draft.portrait = dealt
+        }
         error = nil
+    }
+
+    private func start(from template: AgentProfile) {
+        let open = {
+            model.agentDrafts.keep(AgentDraft(template), for: nil)
+            load(nil)
+        }
+        guard let unsaved = model.agentDrafts.draft(nil), !seats.contains(where: { !unsaved.differs(from: $0.draft) }) else { return open() }
+        _ = model.ask(WorkspaceConfirmation(title: "Replace the new agent you started?", message: "It has not been saved.",
+                                            confirmTitle: "Replace", confirm: open))
     }
 
     private func save() {
         let value = budget.trimmingCharacters(in: .whitespacesAndNewlines)
         if !value.isEmpty && Int(value) == nil {
-            error = "Use a whole budget percentage."
+            error = InterfaceLanguage.text("Use a whole budget percentage.")
             return
         }
         let context = contextPaths.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -334,17 +414,17 @@ struct AgentRosterView: View {
         candidate.contextFiles = context.filter { !$0.isEmpty }
         candidate.permissions.writeFolders = folders.filter { !$0.isEmpty }
         candidate.budgetPercent = Int(value)
-        do { if let agent = try model.saveAgent(candidate) { load(agent); filter = ""; InterfaceSounds.shared.play(.saved) } }
-        catch { self.error = error.localizedDescription }
+        candidate.archivedAt = source?.archivedAt
+        do { if let agent = try model.saveAgent(candidate) { model.agentDrafts.discard(selected); load(agent); filter = ""; InterfaceSounds.shared.play(.saved) } }
+        catch { self.error = InterfaceLanguage.text(error.localizedDescription) }
     }
 
     private func duplicate(_ id: UUID) {
         do { if let agent = try model.duplicateAgent(id) { load(agent); InterfaceSounds.shared.play(.duplicate) } }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = InterfaceLanguage.text(error.localizedDescription) }
     }
 
     private func close() { if model.workspaceSheet == .agents { model.workspaceSheet = nil } }
-    private var rule: some View { SurfaceRule(style: style) }
 }
 
 private struct AgentModelPicker: View {
@@ -358,8 +438,11 @@ private struct AgentModelPicker: View {
     @State private var loading = false
     @State private var custom = false
 
-    private var choices: [WorkspaceMenuPicker<String>.Option] {
-        var items = [WorkspaceMenuPicker<String>.Option(value: "", title: InterfaceLanguage.text("Provider default"))]
+    // The two actions at the end of the list, under values no model has.
+    private static let types = "\0", refreshes = "\u{1}"
+
+    private var choices: [WorkspaceChoice<String>] {
+        var items = [WorkspaceChoice<String>(value: "", title: InterfaceLanguage.text("Provider default"))]
         for model in models {
             let title = model.name == model.id ? model.id : model.name + " · " + model.id
             items.append(.init(value: model.id, title: title))
@@ -368,29 +451,32 @@ private struct AgentModelPicker: View {
             where !items.contains(where: { $0.value == id }) {
             items.append(.init(value: id, title: id))
         }
-        items.append(.init(value: "\0", title: InterfaceLanguage.text("Enter model ID…")))
+        items.append(.init(value: Self.refreshes, title: InterfaceLanguage.text("Refresh models")))
+        items.append(.init(value: Self.types, title: InterfaceLanguage.text("Enter model ID…")))
         return items
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Gap.tight) {
             if custom || ChannelProvider(rawValue: platform) == nil {
-                TextField(InterfaceLanguage.text("Default model"), text: $value).workspaceField(style)
+                WorkspaceField("Default model", text: $value)
                     .onSubmit { custom = false }
                 if custom {
-                    Button(InterfaceLanguage.text("Done")) { custom = false }.quietButton(style)
+                    Button(InterfaceLanguage.text("Done")) { InterfaceSounds.shared.press { custom = false } }.buttonStyle(WorkspaceButtonStyle(role: .quiet))
                 }
             } else {
-                WorkspaceMenuPicker(label: InterfaceLanguage.text("Default model"), selection: Binding(
-                    get: { value }, set: { if $0 == "\0" { custom = true } else { value = $0 } }
-                ), options: choices, style: style, showsLabel: false, fillWidth: true)
+                WorkspacePicker(label: InterfaceLanguage.text("Default model"), selection: Binding(
+                    get: { value }, set: {
+                        switch $0 {
+                        case Self.types: custom = true
+                        case Self.refreshes: refresh += 1
+                        default: value = $0
+                        }
+                    }
+                ), options: choices, showsLabel: false, fills: true)
                     .accessibilityIdentifier("agent.provider-model")
                 if loading {
-                    ProgressView().controlSize(.small).accessibilityLabel(InterfaceLanguage.text("Loading models"))
-                } else {
-                    WorkspaceIconButton(icon: .refresh, label: InterfaceLanguage.text("Refresh models"), style: style,
-                                        size: 24, action: { refresh += 1 })
-                        .help(InterfaceLanguage.text(models.isEmpty ? "Model list unavailable. Choose a saved model or enter its ID." : "Refresh models"))
+                    WorkspaceProgress().accessibilityLabel(InterfaceLanguage.text("Loading models")).frame(width: Height.control)
                 }
             }
         }
@@ -405,6 +491,31 @@ private struct AgentModelPicker: View {
             guard !Task.isCancelled else { return }
             models = rows
             loading = false
+        }
+    }
+}
+
+/// A row that gives every item what it needs first, and shares what is left over between them equally. Equal widths would
+/// cut the longest word while the shortest still had room to spare.
+private struct SharedRoomRow: Layout {
+    let spacing: CGFloat
+
+    private func widths(_ subviews: Subviews) -> [CGFloat] { subviews.map { $0.sizeThatFits(.unspecified).width } }
+    private func gaps(_ subviews: Subviews) -> CGFloat { spacing * CGFloat(max(subviews.count - 1, 0)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let needed = widths(subviews).reduce(0, +) + gaps(subviews)
+        return CGSize(width: proposal.width.map { $0.isFinite ? max($0, needed) : needed } ?? needed,
+                      height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let needed = widths(subviews)
+        let extra = max(bounds.width - needed.reduce(0, +) - gaps(subviews), 0) / CGFloat(max(subviews.count, 1))
+        var x = bounds.minX
+        for (view, width) in zip(subviews, needed) {
+            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width + extra, height: bounds.height))
+            x += width + extra + spacing
         }
     }
 }

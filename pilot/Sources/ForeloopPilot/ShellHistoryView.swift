@@ -22,84 +22,47 @@ struct ShellHistoryView: View {
     private var selection: ShellHistoryEntry? { entries.first { $0.id == selectedID } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                if style.layout.hasCustomIcons {
-                    CapsaGlyph(icon: .history, style: style.look.icons, size: 24, framed: true)
-                        .foregroundStyle(style.ink)
-                }
-                TextField("Find a command", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(style.uiFont(size: 16))
+        SheetFrame("Shell History", icon: .history, onClose: { model.closeSheet() }) {
+            WorkspaceSegmentedPicker(label: "History scope", selection: $scope,
+                                     options: Scope.allCases.map { .init(value: $0, title: InterfaceLanguage.text($0.rawValue)) })
+                .fixedSize()
+        } side: {
+            VStack(spacing: 0) {
+                WorkspaceSearchField("Find a command", text: $query)
                     .focused($focused)
                     .accessibilityIdentifier("shell-history-search")
-                WorkspaceSegmentedPicker(label: "History scope", selection: $scope,
-                                         options: Scope.allCases.map { .init(value: $0, title: $0.rawValue) },
-                                         style: style)
-                    .fixedSize()
-                WorkspaceIconButton(icon: .close, label: "Close History", style: style, size: 26) {
-                    model.workspaceSheet = nil
+                    .padding(Gap.inside)
+                WorkspaceRule()
+                SheetList(shows: selectedID.map(AnyHashable.init)) {
+                    ForEach(entries) { entry in
+                        SheetRow(title: entry.command, selected: entry.id == selectedID) { selectedID = entry.id }
+                    }
                 }
             }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
-            rule
-            if entries.isEmpty {
+            .choosesRows(entries.map(\.id), selection: $selectedID)
+        } content: {
+            if let selection {
+                SheetPage {
+                    SheetText(text: selection.command, inset: true)
+                    detail("Project", URL(fileURLWithPath: selection.project).lastPathComponent)
+                    detail("Directory", selection.directory)
+                    detail("Recorded", selection.recordedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+            } else {
                 LayoutEmptyState(category: .history,
-                                 message: loadError ? "Couldn’t read command history." : "No matching commands",
+                                 message: loadError ? "Couldn’t read command history." : query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No commands yet" : "No matching commands",
                                  style: style,
                                  isError: loadError)
-            } else {
-                HStack(spacing: 0) {
-                    List(entries, selection: $selectedID) { entry in
-                        Text(entry.command).font(.system(size: 12, design: .monospaced))
-                            .lineLimit(1).truncationMode(.tail).tag(entry.id)
-                            .listRowInsets(EdgeInsets(top: 7, leading: 11, bottom: 7, trailing: 11))
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .frame(width: 292)
-                    Rectangle().fill(style.border).frame(width: 1)
-                    if let selection {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text(selection.command)
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(14)
-                                    .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-                                detail("Project", URL(fileURLWithPath: selection.project).lastPathComponent)
-                                detail("Directory", selection.directory)
-                                detail("Recorded", selection.recordedAt.formatted(date: .abbreviated, time: .shortened))
-                            }
-                            .padding(16)
-                        }
-                    } else {
-                        Spacer()
-                    }
-                }
             }
-            rule
-            HStack {
-                if model.terminalSettings.recordShellHistory != true {
-                    Text("History recording is off").font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                }
-                Spacer()
-                Button("Insert into Shell") {
-                    if let selection { model.insertHistoryCommand(selection.command) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selection == nil || model.activeSpaceID != "shell" || model.activeSpace.terminalState == nil)
+        } foot: {
+            SheetStatus(model.terminalSettings.recordShellHistory == true ? nil : "History recording is off")
+            WorkspaceButton("Insert into Shell", role: .primary) {
+                if let selection { model.insertHistoryCommand(selection.command) }
             }
-            .padding(.horizontal, 16)
-            .frame(height: 44)
+            .keyboardShortcut(.defaultAction)
+            .disabled(selection == nil || model.activeSpaceID != "shell" || model.activeSpace.terminalState == nil)
         }
-        .foregroundStyle(style.ink)
-        .background(style.sidebar)
-        .frame(width: 740, height: 476)
         .onAppear { focused = true }
-        .onExitCommand { model.workspaceSheet = nil }
         .task(id: search) {
             guard let url = model.shellHistoryURL else { return }
             let request = search
@@ -121,11 +84,9 @@ struct ShellHistoryView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            instrumentLabel(label, style: style)
-            Text(value).font(style.uiFont(size: 12)).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: Gap.tight) {
+            FieldLabel(label)
+            Text(value).font(style.uiFont(.text)).textSelection(.enabled)
         }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

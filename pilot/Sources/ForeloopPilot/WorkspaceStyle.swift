@@ -15,6 +15,15 @@ extension Color {
 struct WorkspaceStyle {
     let look: WorkspaceLook
     var spaceAccent: String? = nil
+    /// The window is under `DesignScale.compactBelow`, so the page grid takes its compact steps.
+    var compact = false
+
+    /// The layout's spacing, page grid and icon sizes for this window.
+    var scale: DesignScale { .scale(for: layout, compact: compact) }
+    var gaps: DesignScale.Gaps { scale.gaps }
+    var grid: DesignScale.Grid { scale.grid }
+    var glyphs: DesignScale.Glyphs { scale.glyphs }
+    private var tones: SurfaceTones { .tones(for: layout, preset: look.preset) }
 
     var layout: WorkspaceLayout { look.layout ?? .workstation }
     var siloTheme: SiloTheme { look.resolvedSiloTheme }
@@ -38,6 +47,22 @@ struct WorkspaceStyle {
     var collaborationFill: Color { layout == .workstation ? mist : ink }
     var collaborationInk: Color { layout == .workstation ? drawingSurface : terminal }
     var secondary: Color { palette.map { Color(hex: $0.secondary) } ?? tone("#9BA3B4", "#555B68", "#B6B8BE") }
+    /// Hints, units, shortcuts and times.
+    var tertiary: Color { Color(hex: tones.tertiary) }
+    /// The label of a control that can't be used now.
+    var disabledInk: Color { Color(hex: tones.disabled) }
+    /// The rule that frames a surface.
+    var frameRule: Color { Color(hex: tones.frameRule) }
+    /// The rule between things of one kind.
+    var quietRule: Color { Color(hex: tones.quietRule) }
+    /// A control or a card at rest, and under the pointer.
+    var plate: Color { Color(hex: tones.plate) }
+    var plateHover: Color { Color(hex: tones.plateHover) }
+    /// A selected row or tile. Small controls take the full selected colour; large ones take this and a mark.
+    var selectTint: Color { Color(hex: tones.selectTint) }
+    var litEdge: Color { Color(hex: tones.litEdge) }
+    var shadeEdge: Color { Color(hex: tones.shadeEdge) }
+    var shade: Color { Color(hex: tones.shadow) }
     var border: Color {
         if let palette { return Color(hex: palette.line) }
         return isDark ? .white.opacity(isMono ? 0.14 : 0.08) : Color(hex: "#E3E5EA")
@@ -45,12 +70,16 @@ struct WorkspaceStyle {
     var rim: Color {
         // Roadster's dividers are the car's base lines (D-043).
         if chrome == .pilotHUD { return Color(hex: pilot.rule) }
-        return palette == nil && isDark && look.preset == .midnightGlass ? Color(hex: "#6FA6CE").opacity(0.22) : border
+        return palette == nil && isDark && look.preset == .midnightGlass ? Color(hex: "#5B82E8").opacity(0.24) : border
     }
     var focus: Color {
+        // Red marks the place and warns in the cockpit, so the keyboard's ring there is white (D-091).
+        if chrome == .pilotHUD { return ink }
         if let palette { return Color(hex: palette.focus) }
         return spaceAccent == nil && isDark && look.preset == .midnightGlass ? Color(hex: "#5B82E8") : accent
     }
+    /// The cockpit's red: the selected Space, the notch and a reading past its limit. The focus colour elsewhere.
+    var signal: Color { palette.map { Color(hex: $0.focus) } ?? focus }
     /// With a layout palette the primary colour is its lit plate: the ink itself on the CRT, like the selected bin.
     private var accentHex: String {
         palette?.accent ?? spaceAccent ?? look.accent
@@ -93,34 +122,46 @@ struct WorkspaceStyle {
         return style
     }
 
-    /// Unified surface typography: routes through `uiFont` so every panel and sheet honors the layout's face and
-    /// the Look's custom interface font consistently.
-    func surfaceFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        uiFont(size: size, weight: weight)
+    /// The interface face at one of the scale's steps.
+    func uiFont(_ step: DesignScale.TypeStep, weight: Font.Weight = .regular) -> Font {
+        uiFont(size: scale.size(step), weight: weight)
     }
 
+    /// Paths, code, readings and anything that counts.
+    func monoFont(_ step: DesignScale.TypeStep, weight: Font.Weight = .regular) -> Font {
+        monoFont(size: scale.size(step), weight: weight)
+    }
+
+    /// For drawings whose type follows their own size. Surfaces ask for a step.
     func uiFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        if onCRT {
-            // The screen's type (D-034): headings in the system face, like the Space name in the header; everything
-            // else in the screen's monospace, half a point smaller so a line keeps close to its width.
-            return size >= 14 ? .system(size: size, weight: weight)
-                : .system(size: max(9.5, size - 0.5), weight: weight, design: .monospaced)
+        // Severance: headings in the system face, like the Space name in its header, everything else in the screen's
+        // monospace. Silo speaks SF Mono throughout.
+        if chrome == .siloRegister || (onCRT && size < 14) {
+            return .system(size: size, weight: weight, design: .monospaced)
         }
-        if chrome == .siloRegister {
-            // Silo's sheets and panels speak SF Mono across every shared surface so explicit font calls never
-            // snap back to SF Pro Sans.
-            return .system(size: max(9.5, size - 0.5), weight: weight, design: .monospaced)
-        }
-        if let font = look.interfaceFont,
+        if palette == nil || chrome == .pilotHUD, let font = look.interfaceFont,
            let face = NSFontManager.shared.font(withFamily: font, traits: [], weight: 5, size: size) {
             return .custom(face.fontName, size: size).weight(weight)
         }
         return .system(size: size, weight: weight)
     }
 
-    /// Tabular monospace for numeric counters, paths, timestamps and code blocks.
+    /// Tabular monospace for numeric counters, paths, timestamps and code blocks, at a drawing's own size.
     func monoFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .monospaced).monospacedDigit()
+    }
+
+    /// The AppKit face matching `fieldFont` or `monoFont(.text)` for `WorkspaceEditor`'s native `NSTextView`.
+    func editorNSFont(code: Bool) -> NSFont {
+        let size = scale.size(.text)
+        if code || onCRT || chrome == .siloRegister {
+            return .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+        if palette == nil || chrome == .pilotHUD, let family = look.interfaceFont,
+           let face = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) {
+            return face
+        }
+        return .systemFont(ofSize: size, weight: .regular)
     }
 
     /// With a layout palette every surface is its ground: on the CRT the glass's darkest tone, so cards read as
@@ -132,6 +173,10 @@ struct WorkspaceStyle {
 
 enum WorkspaceIcon: String, CaseIterable {
     case sidebar = "panel-left"
+    case soundOn = "volume-2"
+    case soundOff = "volume-x"
+    case mic
+    case micOff = "mic-off"
     case terminal = "code-2"
     case folder, activity
     case looks = "swatch-book"
@@ -179,11 +224,21 @@ private struct WorkspaceLayoutKey: EnvironmentKey {
     static let defaultValue: WorkspaceLayout = .workstation
 }
 
+private struct WorkspaceStyleKey: EnvironmentKey {
+    static let defaultValue = WorkspaceStyle(look: WorkspaceLook())
+}
+
 private struct WorkspaceIconStyleKey: EnvironmentKey {
     static let defaultValue: WorkspaceLook.IconStyle = .automatic
 }
 
 extension EnvironmentValues {
+    /// The window's style. Every component reads it, so a control takes its layout's dress wherever it is placed.
+    var workspaceStyle: WorkspaceStyle {
+        get { self[WorkspaceStyleKey.self] }
+        set { self[WorkspaceStyleKey.self] = newValue }
+    }
+
     var workspaceLayout: WorkspaceLayout {
         get { self[WorkspaceLayoutKey.self] }
         set { self[WorkspaceLayoutKey.self] = newValue }
@@ -210,7 +265,10 @@ struct CapsaGlyph: View {
         let pack = Self.pack(for: activeLayout)
         let style = style ?? envStyle
         let regular = Variant(style.resolved(for: activeLayout))
-        let variant: Variant = framed && pack.variants.contains(.framed) ? .framed : regular
+        // The engraved cut needs room. Below 24 pt its dots close up, so the two screens use a clean one.
+        let small: Variant = pack == .severance && Self.strokeMarks.contains(icon) ? .line : .solid
+        let variant: Variant = size < 24 && (framed || regular == .duotone) ? small
+            : framed && pack.variants.contains(.framed) ? .framed : regular
         let fallback = Variant(style.resolved(for: .workstation))
         if let image = Self.images(pack, variant)[icon] ?? Self.images(pack, regular)[icon]
             ?? Self.images(.capsa, fallback)[icon] {
@@ -223,6 +281,9 @@ struct CapsaGlyph: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// Marks that are only strokes. Severance's solid cut boxes them, which reads as a checkbox beside a word.
+    private static let strokeMarks: Set<WorkspaceIcon> = [.close, .done, .plus, .chevron, .chevronRight, .stop]
 
     enum Variant: String, CaseIterable {
         case solid, line, duotone, framed
@@ -295,46 +356,3 @@ struct CapsaGlyph: View {
     }
 }
 
-struct WorkspaceIconButton: View {
-    let icon: WorkspaceIcon
-    let label: String
-    let style: WorkspaceStyle
-    var selected = false
-    var size: CGFloat = 30
-    let action: () -> Void
-
-    @FocusState private var focused: Bool
-    @State private var hovered = false
-
-    private var glyphSize: CGFloat { min(16, max(12, size - 8)) }
-
-    var body: some View {
-        let pilotFramed = style.chrome == .pilotHUD && size >= 24
-        Button(action: action) {
-            CapsaGlyph(icon: icon, style: style.look.icons, size: pilotFramed ? 13 : glyphSize)
-                .frame(width: size, height: size)
-                .foregroundStyle(selected || hovered ? style.ink : style.secondary)
-                .background(selected || hovered ? style.elevated : .clear, in: .rect(cornerRadius: style.controlRadius))
-                .contentShape(Rectangle())
-                .overlay {
-                    if pilotFramed {
-                        Rectangle().strokeBorder(hovered || selected ? style.mist : style.bracket, lineWidth: 1)
-                    } else {
-                        RoundedRectangle(cornerRadius: style.ringRadius())
-                            .strokeBorder(focused ? style.focus : .clear, lineWidth: 1.5)
-                    }
-                }
-                .overlay {
-                    if pilotFramed && focused {
-                        Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: 2)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onHover { hovered = $0 }
-        .help(label)
-        .accessibilityLabel(label)
-    }
-}

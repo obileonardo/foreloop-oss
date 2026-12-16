@@ -24,7 +24,7 @@ struct SiloSessionPlace: Equatable {
 // MARK: - Unified Space Header Block (D-058, D-066)
 
 /// Unified top Space register inside One Silo's CRT glass: left square Space mark tile beside a crisp two-row
-/// telemetry register (Row 1: Space, Git branch, CLI, session state badge and Tab counter; Row 2: active session path
+/// telemetry register (Row 1: Space, Git branch and session state; Row 2: active session path
 /// plus actionable attention jump when an approval or failed Space needs focus). Eliminates duplicate global buttons
 /// and duplicate quota readouts.
 struct SiloHeaderBlock: View {
@@ -36,18 +36,23 @@ struct SiloHeaderBlock: View {
     @Environment(\.siloColors) private var colors
 
     var body: some View {
-        let state = model.siloState(for: space)
-        HStack(spacing: 8) {
-            markTile(state)
-                .frame(width: SiloGrid.registerHeight(compact: compact))
+        let state = model.siloState(for: space, session: true)
+        HStack(spacing: Gap.close) {
+            Group {
+                if browsing { SiloReturnTile(model: model) } else { markTile(state) }
+            }
+            .frame(width: SiloGrid.registerHeight(compact: compact))
             registerFields(state)
-                .padding(.horizontal, compact ? 10 : 12)
-                .padding(.vertical, compact ? 5 : 7)
+                .padding(.horizontal, Gap.inside)
+                .padding(.vertical, compact ? Gap.tight : Gap.close)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(colors.panel.opacity(0.84))
-                .siloOutline(colors.rule.opacity(0.85), width: 1)
+                .background(colors.panel.opacity(Light.full))
+                .siloOutline(colors.rule.opacity(Light.full), width: 1)
+            HeaderKeys(model: model).layoutPriority(1)
         }
     }
+
+    private var browsing: Bool { model.page != nil }
 
     private func markTile(_ state: SiloTileState) -> some View {
         ZStack {
@@ -56,28 +61,28 @@ struct SiloHeaderBlock: View {
                 var y: CGFloat = 3
                 while y < size.height - 2 {
                     context.fill(Path(CGRect(x: 4, y: y, width: size.width - 8, height: 0.5)),
-                                 with: .color(colors.rule.opacity(0.14)))
+                                 with: .color(colors.rule.opacity(Light.soft)))
                     y += 3
                 }
             }
             .accessibilityHidden(true)
             SpaceMark(spaceID: space.id, size: compact ? 22 : 25)
                 .foregroundStyle(state.isFailure ? colors.alert : colors.ink)
-                .shadow(color: (state.isFailure ? colors.alert : colors.halo).opacity(0.45), radius: 3)
-            SiloCornerTicks(color: colors.rule.opacity(0.55), length: 4.5)
-                .padding(3.5)
+                .shadow(color: (state.isFailure ? colors.alert : colors.halo).opacity(Light.mid), radius: 3)
+            SiloCornerTicks(color: colors.rule.opacity(Light.half), length: 4.5)
+                .padding(Gap.tight)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .siloOutline(state.isFailure ? colors.alert : colors.rule.opacity(0.9), width: 1)
+        .siloOutline(state.isFailure ? colors.alert : colors.rule.opacity(Light.full), width: 1)
         .overlay(alignment: .topLeading) {
             if let key = model.spaceShortcut(for: space.id)?.label {
                 Text(verbatim: key)
-                    .font(SiloType.mono(8.5, .bold))
+                    .font(SiloType.mono(.label, .bold))
                     .foregroundStyle(colors.ink)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, Gap.tight)
                     .frame(height: 16)
                     .background(colors.bandFill)
-                    .siloOutline(colors.rule.opacity(0.75), width: 0.75)
+                    .siloOutline(colors.rule.opacity(Light.strong), width: 0.75)
                     .accessibilityHidden(true)
             }
         }
@@ -85,55 +90,49 @@ struct SiloHeaderBlock: View {
     }
 
     private func registerFields(_ state: SiloTileState) -> some View {
-        let tabIndex = space.tabs.firstIndex { $0.id == space.activeTabID }
         let items = model.siloAttentionItems
         return VStack(alignment: .leading, spacing: 0) {
-            // Row 1: Space identity, branch, CLI, live state pill and tab index.
-            HStack(alignment: .center, spacing: compact ? 10 : 18) {
+            // Row 1: the Space, its branch and what it is doing.
+            HStack(alignment: .center, spacing: compact ? Gap.inside : DesignScale.silo.gaps.group) {
                 field(InterfaceLanguage.text("Space"), space.definition.name, prominent: true)
                     .accessibilityAddTraits(.isHeader)
                     .layoutPriority(2)
                 if let branch { field(InterfaceLanguage.text("Branch"), branch) }
-                if !compact { field("CLI", cli.uppercased()) }
-                Spacer(minLength: 6)
+                Spacer(minLength: Gap.close)
                 stateChip(state)
-                if let tabIndex {
-                    field(InterfaceLanguage.text("Tab"), "\(SiloGrid.twoDigits(tabIndex + 1))/\(SiloGrid.twoDigits(space.tabs.count))", prominent: true)
-                        .accessibilityValue("\(tabIndex + 1) of \(space.tabs.count)")
-                }
             }
 
-            Spacer(minLength: 3)
-            Rectangle().fill(colors.rule.opacity(0.28)).frame(height: 1).accessibilityHidden(true)
-            Spacer(minLength: 3)
+            Spacer(minLength: Gap.hair)
+            WorkspaceRule(.quiet)
+            Spacer(minLength: Gap.hair)
 
             // Row 2: Active session path, plus real actionable attention jump when a Space needs approval or failed.
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: Gap.inside) {
                 Text(verbatim: InterfaceLanguage.text("Path").uppercased() + ":")
-                    .font(SiloType.label(9.5, .bold))
-                    .tracking(1.1)
+                    .font(SiloType.label(.label, .bold))
+                    .tracking(Tracking.wide)
                     .foregroundStyle(colors.dim)
                     .fixedSize()
                 Text(verbatim: place.displayed)
-                    .font(SiloType.mono(compact ? 10 : 10.5, .medium))
-                    .foregroundStyle(colors.ink.opacity(0.9))
+                    .font(SiloType.mono(.label, .medium))
+                    .foregroundStyle(colors.ink.opacity(Light.full))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(place.current)
-                Spacer(minLength: 8)
+                Spacer(minLength: Gap.close)
                 if let first = items.first {
                     SiloButton(action: { model.selectSpace(id: first.spaceID) }) { hovered, _, focused in
-                        HStack(spacing: 4) {
+                        HStack(spacing: Gap.tight) {
                             CapsaGlyph(icon: first.waiting ? .clock : .alert, size: 10)
                             Text(verbatim: "\(first.name.uppercased()): \(first.reason.uppercased())")
-                                .font(SiloType.mono(9.5, .bold))
-                                .tracking(0.5)
+                                .font(SiloType.mono(.label, .bold))
+                                .tracking(Tracking.caps)
                                 .lineLimit(1)
                         }
                         .foregroundStyle(first.waiting ? colors.wait : colors.alert)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, Gap.close)
                         .frame(height: 20)
-                        .background(hovered ? colors.selectFill : colors.ground.opacity(0.65))
+                        .background(hovered ? colors.selectFill : colors.ground.opacity(Light.strong))
                         .siloOutline(first.waiting ? colors.wait : colors.alert, width: 1)
                         .siloFocusRing(focused, outset: 1)
                     }
@@ -144,42 +143,42 @@ struct SiloHeaderBlock: View {
     }
 
     private func stateChip(_ state: SiloTileState) -> some View {
-        HStack(spacing: 5) {
-            Rectangle()
-                .fill(state.isFailure ? colors.alert : state.isWaiting ? colors.wait : state.isRunning ? colors.barBright : colors.dim)
-                .frame(width: 5, height: 5)
-                .accessibilityHidden(true)
+        HStack(spacing: Gap.tight) {
+            Group {
+                if state.isFailure { CapsaGlyph(icon: .alert, size: 12) }
+                else if state == .ended(.finished) { CapsaGlyph(icon: .done, size: 12) }
+                else if state.isWaiting { CapsaGlyph(icon: .clock, size: 12) }
+                else if state.isRunning { Rectangle().fill(colors.barBright).frame(width: 8, height: 8) }
+                else { Rectangle().strokeBorder(colors.dim, lineWidth: LineWeight.rule).frame(width: 8, height: 8) }
+            }
+            .foregroundStyle(state.isFailure ? colors.alert : state.isWaiting ? colors.wait : colors.ink)
+            .accessibilityHidden(true)
             Text(verbatim: InterfaceLanguage.text(state.word).uppercased())
-                .font(SiloType.mono(9.5, .bold))
-                .tracking(0.8)
+                .font(SiloType.mono(.label, .bold))
+                .tracking(Tracking.caps)
                 .foregroundStyle(state.isFailure ? colors.alert : state.isWaiting ? colors.wait : colors.ink)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 7)
+        .padding(.horizontal, Gap.close)
         .frame(height: 22)
-        .background(state.isRunning ? colors.bandFill : colors.ground.opacity(0.75))
-        .siloOutline(state.isFailure ? colors.alert : state.isRunning ? colors.rule.opacity(0.85) : colors.rule.opacity(0.5),
+        .background(state.isRunning ? colors.bandFill : colors.ground.opacity(Light.strong))
+        .siloOutline(state.isFailure ? colors.alert : state.isRunning ? colors.rule.opacity(Light.full) : colors.rule.opacity(Light.half),
                      width: 1, form: state.outline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(InterfaceLanguage.text("Session state"))
         .accessibilityValue(InterfaceLanguage.text(state.word))
     }
 
-    private var cli: String {
-        guard let binary = space.resolution.binaryPath else { return InterfaceLanguage.text("Not installed") }
-        return URL(fileURLWithPath: binary).lastPathComponent
-    }
-
     private func field(_ key: String, _ value: String, prominent: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
             Text(verbatim: key.uppercased() + ":")
-                .font(SiloType.label(9.5, .bold))
-                .tracking(1)
+                .font(SiloType.label(.label, .bold))
+                .tracking(Tracking.wide)
                 .foregroundStyle(colors.dim)
                 .fixedSize()
             Text(verbatim: prominent ? value.uppercased() : value)
-                .font(prominent ? SiloType.mono(compact ? 11 : 12, .bold) : SiloType.mono(compact ? 10.5 : 11.5, .medium))
-                .tracking(prominent ? 0.5 : 0)
+                .font(prominent ? SiloType.mono(.label, .bold) : SiloType.mono(.label, .medium))
+                .tracking(prominent ? Tracking.caps : 0)
                 .foregroundStyle(colors.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -191,29 +190,46 @@ struct SiloHeaderBlock: View {
 }
 
 /// Solid lit capacity bar (drive CRT Love): filled phosphor bar with standby hatch when nothing is measured yet.
-struct SiloCapacityTrack: View {
-    let fraction: Double?
-    let alert: Bool
-    @Environment(\.siloColors) private var colors
+/// Over a page, the Space's tile turns into the key back to it.
+struct SiloReturnTile: View {
+    @ObservedObject var model: PilotModel
+    @Environment(\.workspaceStyle) private var style
 
     var body: some View {
-        GeometryReader { geometry in
-            let inner = CGRect(origin: .zero, size: geometry.size).insetBy(dx: 2, dy: 2)
-            ZStack(alignment: .leading) {
-                if let fraction {
-                    Rectangle()
-                        .fill(alert ? colors.alert : colors.barBright)
-                        .frame(width: max(fraction > 0 ? 2 : 0, inner.width * min(1, max(0, fraction))),
-                               height: max(0, inner.height))
-                } else {
-                    SiloHatch(pitch: 3.5, opacity: 0.34)
-                }
+        Button { model.workspaceSheet = nil } label: {
+            VStack(spacing: Gap.tight) {
+                CapsaGlyph(icon: .chevronRight, size: style.glyphs.header).scaleEffect(x: -1)
+                Text(verbatim: InterfaceLanguage.text("Terminal")).tracking(0).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, Gap.tight)
             }
-            .padding(2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(colors.ground.opacity(0.88))
-        .siloOutline(colors.rule.opacity(fraction == nil ? 0.6 : 0.95), width: 1)
-        .accessibilityHidden(true)
+        .buttonStyle(SiloTileStyle())
+        .workspaceHelp("Back to the terminal", shortcut: "esc")
+        .accessibilityLabel(InterfaceLanguage.text("Terminal"))
+        .accessibilityIdentifier("workspace.terminal")
+    }
+}
+
+private struct SiloTileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { TileBody(configuration: configuration) }
+
+    private struct TileBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.workspaceStyle) private var style
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+
+        var body: some View {
+            let state = ControlState(hovered: hovered, pressed: configuration.isPressed, focused: focused)
+            configuration.label
+                .font(style.controlFont(.small)).textCase(.uppercase)
+                .foregroundStyle(style.controlInk(.secondary, state))
+                .background { ControlFace(role: .secondary, state: state) }
+                .contentShape(Rectangle())
+                .controlFocusRing(focused)
+                .onHover { hovered = $0 }
+                .focusEffectDisabled()
+        }
     }
 }
 
@@ -230,17 +246,26 @@ struct SiloInstruments: View {
         VStack(spacing: 0) {
             instrumentsTitleBand
             TimelineView(.periodic(from: .now, by: tickInterval)) { timeline in
-                VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-                    countdownSection(at: timeline.date)
-                    ladderAndRingSection
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    telemetryFoot(at: timeline.date)
+                VStack(alignment: .leading, spacing: compact ? Gap.close : Gap.inside) {
+                    if model.activeUsage == nil, model.activeMemory == nil, model.activeContext == nil {
+                        WorkspaceEmpty(icon: .activity, title: model.usageRefreshFailed ? "Refresh failed" : "No reading yet",
+                                       message: (compact ? model.meterAbsenceShort : model.meterAbsenceNote) ?? "Plan and context show here after the next answer.") { EmptyView() }
+                            .padding(Gap.close)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(colors.ground)
+                            .siloOutline(colors.rule, width: 1, form: .dashed)
+                    } else {
+                        countdownSection(at: timeline.date)
+                        ladderAndRingSection
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        telemetryFoot(at: timeline.date)
+                    }
                 }
-                .padding(compact ? 7 : 9)
+                .padding(Gap.close)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .background(colors.panel.opacity(0.84))
+        .background(colors.panel.opacity(Light.full))
         .siloOutline(colors.rule, width: 1)
     }
 
@@ -254,53 +279,29 @@ struct SiloInstruments: View {
     }
 
     private var instrumentsTitleBand: some View {
-        HStack(spacing: compact ? 4 : 6) {
+        HStack(spacing: compact ? Gap.tight : Gap.close) {
             Text(verbatim: InterfaceLanguage.text("Instruments").uppercased())
-                .font(SiloType.label(compact ? 9 : 10, .bold))
-                .tracking(compact ? 0.5 : 1.5)
+                .font(SiloType.label(.label, .bold))
+                .tracking(compact ? Tracking.caps : Tracking.wide)
                 .foregroundStyle(colors.ink)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 2)
+            Spacer(minLength: Gap.hair)
             if model.isRefreshingUsage {
-                Text(verbatim: InterfaceLanguage.text("Sync").uppercased())
-                    .font(SiloType.mono(compact ? 8.5 : 9.5, .bold))
-                    .foregroundStyle(colors.dim)
-                    .accessibilityLabel("Refreshing usage")
+                WorkspaceProgress().accessibilityLabel(InterfaceLanguage.text("Refreshing usage"))
             } else if model.activeSpaceReadsUsage {
-                SiloButton(action: model.refreshUsage) { hovered, pressed, focused in
-                    HStack(spacing: 4) {
-                        CapsaGlyph(icon: .refresh, size: 9.5)
-                        if !compact {
-                            Text(verbatim: InterfaceLanguage.text("Sync").uppercased())
-                                .font(SiloType.mono(9.5, .bold))
-                                .tracking(0.6)
-                        }
-                    }
-                    .foregroundStyle(pressed ? colors.ground : hovered ? colors.ink : colors.ink.opacity(0.88))
-                    .padding(.horizontal, compact ? 5 : 6)
-                    .frame(height: 20)
-                    .background(pressed ? colors.plate : hovered ? colors.selectFill : colors.ground.opacity(0.55))
-                    .siloOutline(hovered ? colors.ink : colors.rule.opacity(0.85), width: 1)
-                    .overlay {
-                        if focused {
-                            Rectangle().inset(by: -2).strokeBorder(colors.focus, lineWidth: 1.25)
-                        }
-                    }
-                }
-                .disabled(!model.canRefreshUsage)
-                .accessibilityLabel("Refresh usage")
-                .help("Refresh usage")
+                WorkspaceIconButton(icon: .refresh, label: "Refresh usage", size: .small, action: model.refreshUsage)
+                    .disabled(!model.canRefreshUsage)
             } else if model.activeMemory != nil {
                 Text(verbatim: InterfaceLanguage.text("Live").uppercased())
-                    .font(SiloType.mono(compact ? 8.5 : 9.5, .bold))
-                    .tracking(compact ? 0.4 : 0.8)
+                    .font(SiloType.mono(.label, .bold))
+                    .tracking(compact ? Tracking.caps : Tracking.caps)
                     .foregroundStyle(colors.barBright)
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(.horizontal, compact ? 6 : 9)
+        .padding(.horizontal, Gap.close)
         .frame(height: SiloGrid.terminalBandHeight)
         .background { SiloHeaderBandFill() }
     }
@@ -311,53 +312,35 @@ struct SiloInstruments: View {
         if let usage = model.activeUsage, let reset = usage.reset ?? usage.secondary?.reset {
             let windowMinutes = usage.reset != nil ? usage.windowMinutes : usage.secondary?.windowMinutes
             let countdown = SiloCountdown.remaining(until: reset, from: date)
-            let label = "\(SiloGrid.windowName(minutes: windowMinutes).uppercased()) RESET"
+            let window = InterfaceLanguage.format("%@ reset", InterfaceLanguage.text(SiloGrid.windowName(minutes: windowMinutes)))
             SiloCountdownBox(
-                heading: label,
-                primaryLabel: countdown.primaryLabel,
+                heading: window.uppercased(),
+                shortHeading: InterfaceLanguage.format("%@ reset", usageWindowShortTag(windowMinutes)).uppercased(),
+                primaryLabel: InterfaceLanguage.text(countdown.primaryLabel),
                 primaryValue: countdown.primaryValue,
-                secondaryLabel: countdown.secondaryLabel,
+                secondaryLabel: InterfaceLanguage.text(countdown.secondaryLabel),
                 secondaryValue: countdown.secondaryValue,
-                tertiaryLabel: countdown.tertiaryLabel,
+                tertiaryLabel: InterfaceLanguage.text(countdown.tertiaryLabel),
                 tertiaryValue: countdown.tertiaryValue,
                 alert: false,
                 compact: compact
             )
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(SiloGrid.windowName(minutes: windowMinutes)) reset")
+            .accessibilityLabel(window)
             .accessibilityValue(siloResetText(reset, at: date))
         } else if let memory = model.activeMemory {
-            let pressureText = (memory.pressure?.name ?? "N/R").prefix(3).uppercased()
             SiloCountdownBox(
-                heading: "MAC MEMORY / GB",
+                heading: InterfaceLanguage.text("Memory").uppercased() + " / GB",
                 primaryLabel: InterfaceLanguage.text("Used").uppercased(),
                 primaryValue: memory.usedGigabytesText,
                 secondaryLabel: InterfaceLanguage.text("Total").uppercased(),
                 secondaryValue: memory.totalGigabytesText,
-                tertiaryLabel: "PRES",
-                tertiaryValue: String(pressureText),
                 alert: memory.pressure == .critical,
                 compact: compact
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(InterfaceLanguage.text("Memory"))
             .accessibilityValue(memory.spoken)
-        } else {
-            SiloCountdownBox(
-                heading: InterfaceLanguage.text("Reset timer").uppercased(),
-                primaryLabel: InterfaceLanguage.text("HRS"),
-                primaryValue: "--",
-                secondaryLabel: InterfaceLanguage.text("MNS"),
-                secondaryValue: "--",
-                tertiaryLabel: InterfaceLanguage.text("SEC"),
-                tertiaryValue: "--",
-                alert: false,
-                compact: compact,
-                standby: true
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(InterfaceLanguage.text("Reset timer"))
-            .accessibilityValue(InterfaceLanguage.text("No usage sample"))
         }
     }
 
@@ -367,24 +350,38 @@ struct SiloInstruments: View {
         let ladders = activeLadders
         let ring = activeRingReading
         let threshold = model.usageWarningPercent ?? 80
-        let layout = compact ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        let layout = compact || ring.percent == nil ? AnyLayout(VStackLayout(spacing: Gap.close)) : AnyLayout(HStackLayout(spacing: Gap.close))
         return layout {
             if !ladders.isEmpty {
-                HStack(spacing: compact ? 8 : 6) {
+                HStack(spacing: Gap.inside) {
                     ForEach(ladders) { item in
                         SiloQuotaLadder(label: item.label, percent: item.percent, alert: item.alert,
-                                        thresholdPercent: threshold, compact: compact)
+                                        thresholdPercent: threshold, compact: compact, wide: ring.percent == nil)
                     }
                 }
-                .frame(height: compact ? 112 : nil)
+                .frame(height: compact && ring.percent != nil ? 112 : nil)
             }
-            SiloContextRing(title: ring.title, percent: ring.percent, subtitle: ring.subtitle,
-                            alert: ring.alert, compact: compact)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if ring.percent == nil {
+                // Nothing to draw a ring from, so the ladders take its room and the register keeps one line for it.
+                WorkspaceRule(.quiet)
+                HStack(spacing: Gap.tight) {
+                    Text(verbatim: ring.title.uppercased()).font(SiloType.label(.label, .bold)).foregroundStyle(colors.dim).lineLimit(1)
+                    Spacer(minLength: Gap.tight)
+                    Text(verbatim: "--").font(SiloType.mono(.label, .bold)).foregroundStyle(colors.dim)
+                }
+                .help(InterfaceLanguage.text("Context shows here after the next answer."))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ring.title)
+                .accessibilityValue(InterfaceLanguage.text("No reading yet"))
+            } else {
+                SiloContextRing(title: ring.title, percent: ring.percent,
+                                alert: ring.alert, compact: compact)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        .padding(compact ? 6 : 8)
-        .background(colors.ground.opacity(0.62))
-        .siloOutline(colors.rule.opacity(0.75), width: 1)
+        .padding(Gap.close)
+        .background(colors.ground.opacity(Light.half))
+        .siloOutline(colors.rule.opacity(Light.strong), width: 1)
     }
 
     private struct LadderReading: Identifiable {
@@ -398,65 +395,72 @@ struct SiloInstruments: View {
         if model.activeMemory != nil { return [] }
         if let usage = model.activeUsage {
             let warn1 = model.usageWarningPercent.map { usage.quotaPercent >= Double($0) } ?? false
-            var list = [LadderReading(id: "primary", label: SiloGrid.windowShortName(minutes: usage.windowMinutes),
+            var list = [LadderReading(id: "primary", label: usageWindowShortTag(usage.windowMinutes),
                                       percent: usage.quotaPercent, alert: warn1)]
             if let secondary = usage.secondary {
                 let warn2 = model.usageWarningPercent.map { secondary.quotaPercent >= Double($0) } ?? false
-                list.append(LadderReading(id: "secondary", label: SiloGrid.windowShortName(minutes: secondary.windowMinutes),
+                list.append(LadderReading(id: "secondary", label: usageWindowShortTag(secondary.windowMinutes),
                                           percent: secondary.quotaPercent, alert: warn2))
             }
             return list
         }
-        return [LadderReading(id: "standby", label: "QTA", percent: nil, alert: false)]
+        return []
     }
 
-    private var activeRingReading: (title: String, percent: Double?, subtitle: String, alert: Bool) {
+    private var activeRingReading: (title: String, percent: Double?, alert: Bool) {
         if let context = model.activeContext {
-            return ("CTX", context.usedPercent, "USED", model.contextNearLimit)
+            return (InterfaceLanguage.text("Context"), context.usedPercent, model.contextNearLimit)
         }
         if let memory = model.activeMemory {
-            return ("RAM", memory.usedPercent, memory.pressure?.name.uppercased() ?? "LIVE", memory.pressure == .critical)
+            return (InterfaceLanguage.text("Memory"), memory.usedPercent, memory.pressure == .critical)
         }
-        return ("CTX", nil, "N/R", false)
+        return (InterfaceLanguage.text("Context"), nil, false)
+    }
+
+    private func resetLine(_ label: String, _ time: String) -> some View {
+        HStack(spacing: Gap.tight) {
+            Text(verbatim: label).font(SiloType.label(.label, .bold)).tracking(compact ? 0 : Tracking.wide).foregroundStyle(colors.dim)
+            Spacer(minLength: Gap.tight)
+            Text(verbatim: time).font(SiloType.mono(.label, .semibold)).foregroundStyle(colors.ink)
+        }
+        .lineLimit(1).fixedSize(horizontal: false, vertical: true)
     }
 
     private func telemetryFoot(at date: Date) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Gap.tight) {
             if let usage = model.activeUsage, let secondary = usage.secondary, let reset = secondary.reset {
-                HStack(spacing: 4) {
-                    Text(verbatim: "\(SiloGrid.windowShortName(minutes: secondary.windowMinutes)) RESET")
-                        .font(SiloType.label(8.5, .bold))
-                        .tracking(1.1)
-                        .foregroundStyle(colors.dim)
-                    Spacer(minLength: 4)
-                    Text(verbatim: siloResetText(reset, at: date).uppercased())
-                        .font(SiloType.mono(9.5, .semibold))
-                        .foregroundStyle(colors.ink)
-                        .lineLimit(1)
+                // A long word for "resets" gives way before the time does.
+                let window = usageWindowShortTag(secondary.windowMinutes)
+                ViewThatFits(in: .horizontal) {
+                    resetLine(window + " " + InterfaceLanguage.text("Resets").uppercased(), siloResetText(reset, at: date).uppercased())
+                    resetLine(window, siloResetText(reset, at: date).uppercased())
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(window + " " + InterfaceLanguage.text("Resets"))
+                .accessibilityValue(siloResetText(reset, at: date))
             } else if model.activeUsage == nil && model.activeMemory == nil {
                 Text(verbatim: model.meterAbsenceShort ?? (model.usageRefreshFailed ? InterfaceLanguage.text("Refresh unavailable") : InterfaceLanguage.text("No usage sample")))
-                    .font(SiloType.mono(9.5))
+                    .font(SiloType.mono(.label))
                     .foregroundStyle(colors.dim)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(model.meterAbsenceNote ?? "")
             }
 
-            Rectangle().fill(colors.rule.opacity(0.32)).frame(height: 1).accessibilityHidden(true)
+            WorkspaceRule(.quiet)
 
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
                 Text(verbatim: model.activeMemory != nil ? InterfaceLanguage.text("Source").uppercased() : InterfaceLanguage.text("Synced").uppercased())
-                    .font(SiloType.label(8.5, .bold))
-                    .tracking(1.2)
+                    .font(SiloType.label(.label, .bold))
+                    .tracking(Tracking.wide)
                     .foregroundStyle(colors.dim)
-                Spacer(minLength: 4)
+                Spacer(minLength: Gap.tight)
                 Text(verbatim: model.activeMemory != nil
-                     ? "THIS MAC"
+                     ? InterfaceLanguage.text("This Mac").uppercased()
                      : sampleAge(model.activeUsage, context: model.activeContext, at: date, missing: InterfaceLanguage.text("None").uppercased()).uppercased())
-                    .font(SiloType.mono(9.5, .semibold))
+                    .font(SiloType.mono(.label, .semibold))
                     .foregroundStyle(colors.ink)
-                    .lineLimit(1)
+                    .lineLimit(1).minimumScaleFactor(0.88)
             }
             .accessibilityElement(children: .combine)
         }
@@ -467,81 +471,58 @@ struct SiloInstruments: View {
 /// one primary lit filled box flanked by two smaller outlined boxes inside a single 1 px frame.
 private struct SiloCountdownBox: View {
     let heading: String
+    /// Used where the full heading would be cut.
+    var shortHeading: String? = nil
     let primaryLabel: String
     let primaryValue: String
     let secondaryLabel: String
     let secondaryValue: String
-    let tertiaryLabel: String
-    let tertiaryValue: String
+    var tertiaryLabel: String? = nil
+    var tertiaryValue: String? = nil
     let alert: Bool
     let compact: Bool
-    var standby = false
     @Environment(\.siloColors) private var colors
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text(verbatim: heading)
-                    .font(SiloType.label(8.5, .bold))
-                    .tracking(1.2)
-                    .foregroundStyle(alert ? colors.alert : colors.dim)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: Gap.close) {
+            HStack(spacing: Gap.tight) {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: heading).fixedSize()
+                    Text(verbatim: shortHeading ?? heading).lineLimit(1)
+                }
+                .font(SiloType.label(.label, .bold))
+                .tracking(Tracking.wide)
+                .foregroundStyle(alert ? colors.alert : colors.dim)
                 Spacer(minLength: 0)
             }
-            HStack(alignment: .bottom, spacing: compact ? 4 : 5) {
-                // Primary big lit box
-                VStack(spacing: 2) {
-                    Text(verbatim: primaryLabel)
-                        .font(SiloType.label(8, .bold))
-                        .tracking(1.0)
-                        .foregroundStyle(colors.dim)
-                    Text(verbatim: primaryValue)
-                        .font(SiloType.clock(compact ? 17 : 21, .bold))
-                        .foregroundStyle(standby ? colors.dim : colors.ground)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: compact ? 28 : 34)
-                        .background {
-                            if standby {
-                                colors.ground
-                            } else if alert {
-                                colors.alert
-                            } else {
-                                SiloPlateFill()
-                            }
-                        }
-                        .siloOutline(standby ? colors.rule.opacity(0.6) : alert ? colors.alert : colors.plate, width: 1)
-                }
-                .frame(maxWidth: .infinity)
-
-                // Two smaller outlined unit boxes
-                smallUnitBox(label: secondaryLabel, value: secondaryValue)
-                smallUnitBox(label: tertiaryLabel, value: tertiaryValue)
+            HStack(spacing: Gap.tight) {
+                box(primaryLabel, primaryValue, lit: true)
+                box(secondaryLabel, secondaryValue)
+                if let tertiaryLabel, let tertiaryValue { box(tertiaryLabel, tertiaryValue) }
             }
         }
-        .padding(compact ? 6 : 8)
-        .background(colors.ground.opacity(0.68))
-        .siloOutline(alert ? colors.alert : colors.rule.opacity(0.8), width: 1)
+        .padding(Gap.close)
+        .background(colors.ground.opacity(Light.strong))
+        .siloOutline(alert ? colors.alert : colors.rule.opacity(Light.full), width: 1)
         .transaction { $0.animation = nil }
     }
 
-    private func smallUnitBox(label: String, value: String) -> some View {
-        VStack(spacing: 2) {
+    /// One size for every unit; the largest unit is the lit one.
+    private func box(_ label: String, _ value: String, lit: Bool = false) -> some View {
+        VStack(spacing: Gap.hair) {
             Text(verbatim: label)
-                .font(SiloType.label(8, .bold))
-                .tracking(0.8)
-                .foregroundStyle(colors.dim)
-                .lineLimit(1)
+                .font(SiloType.label(.label, .bold)).tracking(Tracking.caps)
+                .foregroundStyle(colors.dim).lineLimit(1)
             Text(verbatim: value)
-                .font(SiloType.clock(compact ? 13 : 15, .semibold))
-                .foregroundStyle(standby ? colors.dim : colors.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(width: compact ? 34 : 44, height: compact ? 22 : 26)
-                .background(colors.ground)
-                .siloOutline(colors.rule.opacity(standby ? 0.5 : 0.85), width: 1)
+                .font(SiloType.clock(compact ? .title : .heading, .semibold)).monospacedDigit()
+                .foregroundStyle(lit ? colors.ground : colors.ink)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity)
+                .frame(height: Height.control)
+                .background { if lit { if alert { colors.alert } else { SiloPlateFill() } } else { colors.ground } }
+                .siloOutline(lit ? (alert ? colors.alert : colors.plate) : colors.rule, width: 1)
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -554,23 +535,25 @@ private struct SiloQuotaLadder: View {
     let alert: Bool
     var thresholdPercent: Int = 80
     let compact: Bool
+    /// With no ring beside them the ladders share the module's whole width.
+    var wide = false
     @Environment(\.siloColors) private var colors
 
     var body: some View {
         let lit = percent.map { SiloGrid.litCells(percent: $0, cells: 20) } ?? 0
         let thresholdRung = min(19, max(1, Int((Double(thresholdPercent) / 100.0 * 20.0).rounded(.down))))
         let valueText = percent.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? "--"
-        VStack(spacing: 4) {
+        VStack(spacing: Gap.tight) {
             Text(verbatim: label)
-                .font(SiloType.label(8.5, .bold))
-                .tracking(1.0)
+                .font(SiloType.label(.label, .bold))
+                .tracking(Tracking.wide)
                 .foregroundStyle(colors.dim)
                 .lineLimit(1)
 
             GeometryReader { geometry in
                 let rungs = 20
-                let gap: CGFloat = 2
-                let rungHeight = max(2, (geometry.size.height - CGFloat(rungs - 1) * gap) / CGFloat(rungs))
+                let gap: CGFloat = compact ? 1 : 2
+                let rungHeight = max(1, (geometry.size.height - CGFloat(rungs - 1) * gap) / CGFloat(rungs))
                 VStack(spacing: gap) {
                     ForEach((0..<rungs).reversed(), id: \.self) { index in
                         let isLit = index < lit
@@ -579,10 +562,10 @@ private struct SiloQuotaLadder: View {
                             ? colors.alert
                             : (index >= 12 ? colors.ink : colors.barBright)
                         Rectangle()
-                            .fill(isLit ? litColor : colors.barTrack.opacity(0.65))
+                            .fill(isLit ? litColor : colors.barTrack.opacity(Light.strong))
                             .overlay {
                                 if !isLit {
-                                    Rectangle().strokeBorder(colors.rule.opacity(0.32), lineWidth: 0.5)
+                                    Rectangle().strokeBorder(colors.rule.opacity(Light.mid), lineWidth: LineWeight.fine)
                                 }
                             }
                             .frame(height: rungHeight)
@@ -590,19 +573,20 @@ private struct SiloQuotaLadder: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(width: compact ? 18 : 22)
-            .padding(2)
+            .frame(width: wide ? nil : compact ? 18 : 22)
+            .frame(maxWidth: wide ? .infinity : nil)
+            .padding(Gap.hair)
             .background(colors.ground)
-            .siloOutline(colors.rule.opacity(0.65), width: 1)
+            .siloOutline(colors.rule.opacity(Light.strong), width: 1)
 
             Text(verbatim: valueText)
-                .font(SiloType.mono(9, .bold))
+                .font(SiloType.mono(.label, .bold))
                 .foregroundStyle(alert ? colors.alert : percent == nil ? colors.dim : colors.ink)
                 .lineLimit(1)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) ladder")
-        .accessibilityValue(percent.map { "\($0.formatted(.number.precision(.fractionLength(0))))% used" } ?? "No sample")
+        .accessibilityLabel(InterfaceLanguage.format("%@ ladder", label))
+        .accessibilityValue(percent.map { InterfaceLanguage.format("%@ used", "\($0.formatted(.number.precision(.fractionLength(0))))%") } ?? InterfaceLanguage.text("No sample"))
     }
 }
 
@@ -611,14 +595,13 @@ private struct SiloQuotaLadder: View {
 private struct SiloContextRing: View {
     let title: String
     let percent: Double?
-    let subtitle: String
     let alert: Bool
     let compact: Bool
     @Environment(\.siloColors) private var colors
 
     var body: some View {
-        let valueText = percent.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? "--"
-        VStack(spacing: 6) {
+        let valueText = percent.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? InterfaceLanguage.text("Not yet")
+        VStack(spacing: Gap.close) {
             Canvas { context, size in
                 let diameter = min(size.width, size.height) - 8
                 guard diameter > 24 else { return }
@@ -642,7 +625,7 @@ private struct SiloContextRing: View {
                     seg.addArc(center: center, radius: innerRadius, startAngle: a1, endAngle: a0, clockwise: true)
                     seg.closeSubpath()
                     let isLit = idx < litCount
-                    let fillColor: Color = isLit ? (alert ? colors.alert : colors.ink) : colors.rule.opacity(0.24)
+                    let fillColor: Color = isLit ? (alert ? colors.alert : colors.ink) : colors.rule.opacity(Light.low)
                     context.fill(seg, with: .color(fillColor))
                 }
 
@@ -650,8 +633,8 @@ private struct SiloContextRing: View {
                 let guideR = innerRadius * 0.68
                 context.stroke(
                     Path(ellipseIn: CGRect(x: center.x - guideR, y: center.y - guideR, width: guideR * 2, height: guideR * 2)),
-                    with: .color(colors.rule.opacity(0.45)),
-                    lineWidth: 0.75
+                    with: .color(colors.rule.opacity(Light.mid)),
+                    lineWidth: LineWeight.rule
                 )
                 var cross = Path()
                 let arm = guideR * 0.55
@@ -659,7 +642,7 @@ private struct SiloContextRing: View {
                 cross.addLine(to: CGPoint(x: center.x + arm, y: center.y))
                 cross.move(to: CGPoint(x: center.x, y: center.y - arm))
                 cross.addLine(to: CGPoint(x: center.x, y: center.y + arm))
-                context.stroke(cross, with: .color(colors.rule.opacity(0.65)), lineWidth: 0.75)
+                context.stroke(cross, with: .color(colors.rule.opacity(Light.strong)), lineWidth: LineWeight.rule)
 
                 // Short leader ending in a small square node at top-right rim.
                 let nodeAngle = -40.0 * Double.pi / 180.0
@@ -668,36 +651,32 @@ private struct SiloContextRing: View {
                 var leader = Path()
                 leader.move(to: p0)
                 leader.addLine(to: p1)
-                context.stroke(leader, with: .color(colors.rule.opacity(0.85)), lineWidth: 0.9)
+                context.stroke(leader, with: .color(colors.rule.opacity(Light.full)), lineWidth: LineWeight.rule)
                 context.fill(Path(CGRect(x: p1.x - 1.5, y: p1.y - 1.5, width: 3, height: 3)),
                              with: .color(alert ? colors.alert : colors.ink))
             }
             .frame(minHeight: compact ? 64 : 92, maxHeight: compact ? 92 : 126)
             .accessibilityHidden(true)
 
-            // Outlined readout tag below ring
-            HStack(spacing: 4) {
-                Text(verbatim: title)
-                    .font(SiloType.label(8.5, .bold))
-                    .tracking(1.1)
+            // What it measures over what it reads, each on its own line so neither is ever cut.
+            VStack(spacing: 0) {
+                Text(verbatim: title.uppercased())
+                    .font(SiloType.label(.label, .bold))
                     .foregroundStyle(colors.dim)
+                    .minimumScaleFactor(0.75)
                 Text(verbatim: valueText)
-                    .font(SiloType.mono(10.5, .bold))
-                    .foregroundStyle(alert ? colors.alert : percent == nil ? colors.dim : colors.ink)
-                if !compact {
-                    Text(verbatim: subtitle)
-                        .font(SiloType.mono(8.5, .medium))
-                        .foregroundStyle(colors.dim)
-                }
+                    .font(SiloType.clock(.title, .semibold)).monospacedDigit()
+                    .foregroundStyle(alert ? colors.alert : colors.ink)
             }
-            .padding(.horizontal, 6)
-            .frame(height: 22)
+            .lineLimit(1)
+            .padding(.vertical, Gap.tight)
+            .frame(maxWidth: .infinity)
             .background(colors.ground)
-            .siloOutline(alert ? colors.alert : colors.rule.opacity(0.8), width: 1)
+            .siloOutline(alert ? colors.alert : colors.rule, width: 1)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title == "RAM" ? "Memory ring" : "Context ring")
-        .accessibilityValue(percent.map { "\($0.formatted(.number.precision(.fractionLength(0))))% used" } ?? "Not reported")
+        .accessibilityLabel(title)
+        .accessibilityValue(percent.map { InterfaceLanguage.format("%@ used", "\($0.formatted(.number.precision(.fractionLength(0))))%") } ?? InterfaceLanguage.text("Not reported"))
     }
 }
 
@@ -723,7 +702,7 @@ struct SiloGridValue: View {
                 .font(font)
                 .lineLimit(1)
                 .fixedSize()
-                .accessibilityLabel("\(grid.columns) columns by \(grid.rows) rows")
+                .accessibilityLabel(InterfaceLanguage.format("%@ columns by %@ rows", String(grid.columns), String(grid.rows)))
         }
     }
 }
@@ -742,19 +721,19 @@ struct SiloTerminalPane: View {
         VStack(spacing: 0) {
             if model.spacePair == nil || model.showSpaceOverview {
                 terminalTitleBand
-                SiloTabHeaders(model: model, space: space)
+                TerminalTabStrip(model: model, space: space)
             }
             HStack(spacing: 0) {
                 if gutter > 0 {
-                    SiloRowGutter(terminal: space.terminalState, digits: 4,
+                    SiloRowGutter(terminal: space.terminalState,
                                   padding: CGFloat(style.look.padding))
-                        .padding(.vertical, 3)
+                        .padding(.vertical, Gap.hair)
                         .frame(width: gutter)
-                    Rectangle().fill(colors.rule.opacity(0.28)).frame(width: 1).accessibilityHidden(true)
+                    WorkspaceRule(.quiet, vertical: true)
                 }
                 TerminalSlot()
-                    .padding(.vertical, 3)
-                Rectangle().fill(colors.rule.opacity(0.28)).frame(width: 1).accessibilityHidden(true)
+                    .padding(.vertical, Gap.hair)
+                WorkspaceRule(.quiet, vertical: true)
                 if let terminal = space.terminalState {
                     SiloScrollRail(terminal: terminal)
                 } else {
@@ -770,137 +749,23 @@ struct SiloTerminalPane: View {
     private var terminalTitleBand: some View {
         ZStack {
             SiloHeaderBandFill()
-            HStack(spacing: 8) {
-                Text(verbatim: "+/--")
-                    .font(SiloType.mono(9.5, .bold))
-                    .foregroundStyle(colors.dim)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 4)
+            HStack(spacing: Gap.close) {
+                Spacer(minLength: Gap.tight)
                 if let terminal = space.terminalState {
-                    SiloGridValue(terminal: terminal, font: SiloType.mono(compact ? 10 : 10.5, .semibold))
+                    SiloGridValue(terminal: terminal, font: SiloType.mono(.label, .semibold))
                         .foregroundStyle(colors.dim)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Gap.inside)
             Text(verbatim: space.definition.name.uppercased() + " " + InterfaceLanguage.text("Terminal").uppercased())
-                .font(SiloType.label(10, .bold))
-                .tracking(1.8)
+                .font(SiloType.label(.label, .bold))
+                .tracking(Tracking.wide)
                 .foregroundStyle(colors.ink)
                 .lineLimit(1)
-                .accessibilityLabel("\(space.definition.name) terminal")
+                .accessibilityLabel(space.definition.name + " " + InterfaceLanguage.text("Terminal"))
                 .accessibilityAddTraits(.isHeader)
         }
         .frame(height: SiloGrid.terminalBandHeight)
-    }
-}
-
-/// Key-cell terminal tabs anchored on a crisp 1 px rule below the terminal's lit title band.
-struct SiloTabHeaders: View {
-    @ObservedObject var model: PilotModel
-    @ObservedObject var space: SpaceRuntime
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Rectangle().fill(colors.rule.opacity(0.55)).frame(height: 1).accessibilityHidden(true)
-            HStack(alignment: .center, spacing: 6) {
-                if space.tabs.isEmpty {
-                    HStack(spacing: 6) {
-                        SiloPaneMark()
-                        SiloCaps(InterfaceLanguage.text("No session"), font: SiloType.mono(11, .semibold), tracking: 0.9)
-                            .foregroundStyle(colors.dim)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: SiloGrid.tabStripHeight, alignment: .leading)
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal) {
-                            HStack(alignment: .center, spacing: 5) {
-                                ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
-                                    SiloTabHeader(model: model, space: space, tab: tab, position: index + 1).id(tab.id)
-                                }
-                                SiloButton(action: { model.selectSpace(id: space.id); model.newTab() }) { hovered, _, focused in
-                                    HStack(spacing: 4) {
-                                        CapsaGlyph(icon: .plus, size: 12)
-                                        if model.spacePair == nil {
-                                            Text(verbatim: InterfaceLanguage.text("New Tab").uppercased()).font(SiloType.mono(11, .semibold)).tracking(0.8)
-                                        }
-                                    }
-                                    .foregroundStyle(hovered || focused ? colors.ink : colors.dim)
-                                    .padding(.horizontal, 8)
-                                    .frame(height: SiloGrid.tabHeight)
-                                    .background(hovered ? colors.panel : .clear)
-                                    .siloOutline(hovered ? colors.ink : colors.rule.opacity(0.6), width: 1, form: .dashed)
-                                    .siloFocusRing(focused, outset: 1)
-                                }
-                                .accessibilityLabel(InterfaceLanguage.text("New Tab"))
-                                .help(Text(verbatim: "New Tab (\(model.shortcut(.newTab).label))"))
-                            }
-                            .padding(.horizontal, 6)
-                            .frame(height: SiloGrid.tabStripHeight)
-                        }
-                        .scrollIndicators(.hidden)
-                        .onChange(of: space.activeTabID, initial: true) { _, id in
-                            if let id { proxy.scrollTo(id) }
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(height: SiloGrid.tabStripHeight)
-        .background(colors.ground.opacity(0.7))
-    }
-}
-
-private struct SiloTabHeader: View {
-    @ObservedObject var model: PilotModel
-    @ObservedObject var space: SpaceRuntime
-    let tab: TerminalTab
-    let position: Int
-    @Environment(\.siloColors) private var colors
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let selected = tab.id == space.activeTabID
-        let folder = space.folderLabel(for: tab.selectedPaneID, among: space.tabs.map(\.selectedPaneID))
-        HStack(spacing: 4) {
-            SiloButton(action: { model.selectSpace(id: space.id); model.selectTab(tab.id) }) { hovered, _, focused in
-                HStack(spacing: 6) {
-                    Text(verbatim: "\(SiloGrid.twoDigits(position)) \(folder.uppercased())\(selected ? " >>" : "")")
-                        .font(SiloType.mono(11, .semibold))
-                        .tracking(0.5)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(selected ? colors.select : hovered || focused ? colors.ink : colors.dim)
-                .padding(.leading, 8)
-                .frame(height: SiloGrid.tabHeight)
-                .siloFocusRing(focused, outset: 1)
-            }
-            .accessibilityLabel("\(folder) \(position)")
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .tabPreview(tab, in: space, model: model)
-            .draggable(tab.id.uuidString)
-            SiloButton(action: { model.selectSpace(id: space.id); model.closeTab(tab.id) }) { hovered, _, focused in
-                CapsaGlyph(icon: .close, size: 12)
-                    .foregroundStyle(hovered || focused ? colors.ink : colors.dim)
-                    .frame(width: 24, height: 24)
-                    .siloFocusRing(focused, outset: 0)
-            }
-            .accessibilityLabel("Close tab \(position)")
-            .help("Close tab \(position)")
-        }
-        .padding(.trailing, 3)
-        .frame(width: model.spacePair == nil ? 196 : 137, height: SiloGrid.tabHeight)
-        .background(selected ? colors.selectFill : colors.panel.opacity(0.5))
-        .siloOutline(selected ? colors.select : contrast == .increased ? colors.rule : colors.rule.opacity(0.55),
-                     width: selected ? 1.25 : 1)
-        .dropDestination(for: String.self) { items, _ in
-            guard let token = items.first, let source = UUID(uuidString: token) else { return false }
-            return space.moveTab(source, to: tab.id)
-        }
     }
 }
 
@@ -913,7 +778,7 @@ struct SiloScrollRail: View {
         GeometryReader { geometry in
             let height = geometry.size.height
             ZStack(alignment: .top) {
-                SiloDiamondRail(color: colors.rule.opacity(0.55), brightColor: colors.ink.opacity(0.75),
+                SiloDiamondRail(color: colors.rule.opacity(Light.half), brightColor: colors.ink.opacity(Light.strong),
                                 step: 7, showArrows: true)
                 if let bar = terminal.scrollbar, bar.total > bar.len, bar.total > 0 {
                     let usable = max(0, height - 20)
@@ -921,7 +786,7 @@ struct SiloScrollRail: View {
                     let thumb = min(usable, max(16, usable * fraction))
                     let travel = max(0, usable - thumb)
                     let position = CGFloat(bar.offset) / CGFloat(max(1, bar.total - bar.len))
-                    Rectangle().fill(colors.plate.opacity(0.9))
+                    Rectangle().fill(colors.plate.opacity(Light.full))
                         .frame(width: 3, height: thumb)
                         .offset(y: 10 + travel * min(1, max(0, position)))
                 }
@@ -929,7 +794,7 @@ struct SiloScrollRail: View {
             .frame(width: geometry.size.width, height: height, alignment: .top)
         }
         .frame(width: 14)
-        .padding(.vertical, 4)
+        .padding(.vertical, Gap.tight)
         .accessibilityHidden(true)
     }
 }
@@ -950,50 +815,28 @@ struct SiloFooters: View {
     var body: some View {
         HStack(spacing: gap) {
             cell(prominent: false) {
-                Text(verbatim: model.spaceSwitchKeys + " " + InterfaceLanguage.text("Space").uppercased())
-                    .foregroundStyle(colors.ink.opacity(0.9))
-                if !compact {
-                    Spacer(minLength: 4)
-                    Text(verbatim: model.shortcut(.newTab).label + " " + InterfaceLanguage.text("Tab").uppercased())
-                        .foregroundStyle(colors.dim)
-                }
+                Text(verbatim: model.spaceSwitchHint.uppercased())
+                    .foregroundStyle(colors.ink)
             }
-            .frame(width: compact ? 136 : 190)
+            .fixedSize(horizontal: true, vertical: false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(InterfaceLanguage.text("Keys"))
-            .accessibilityValue("\(model.spaceSwitchKeys) switches Space, \(model.shortcut(.newTab).label) opens a tab")
+            .accessibilityValue(model.spaceSwitchHint)
 
-            cell(prominent: true) {
-                Text(verbatim: projectName.uppercased())
-                    .foregroundStyle(colors.ink)
-                if let branch {
-                    separator
-                    Text(verbatim: branch)
-                        .foregroundStyle(colors.dim)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
+            cell(prominent: model.pendingApprovalCount > 0) {
                 Text(verbatim: attention.uppercased())
-                    .foregroundStyle(model.siloPendingApprovalCount > 0 ? colors.alert : colors.dim)
-                    .fixedSize()
+                    .foregroundStyle(model.pendingApprovalCount > 0 ? colors.alert : colors.dim)
+                Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
 
-            cell(prominent: false) {
+            if !showsInstruments { cell(prominent: false) {
                 TimelineView(.periodic(from: .now, by: 30)) { timeline in
-                    HStack(spacing: 6) {
-                        if showsInstruments {
-                            Text(verbatim: model.activeMemory != nil ? InterfaceLanguage.text("Mac memory").uppercased() : "CLI: \(cli.uppercased())")
-                                .foregroundStyle(colors.dim)
-                            Spacer(minLength: 4)
-                            Text(verbatim: model.activeMemory != nil ? InterfaceLanguage.text("Live").uppercased()
-                                 : model.activeUsage.map { $0.isStale(at: timeline.date) ? InterfaceLanguage.text("Stale").uppercased() : InterfaceLanguage.text("Live").uppercased() } ?? InterfaceLanguage.text("Idle").uppercased())
-                                .foregroundStyle(colors.ink.opacity(0.9))
-                                .fixedSize()
-                        } else if let memory = model.activeMemory {
+                    HStack(spacing: Gap.close) {
+                        if let memory = model.activeMemory {
                             Text(verbatim: "RAM \(percent(memory.usedPercent))")
                                 .foregroundStyle(colors.ink)
-                            Spacer(minLength: 4)
+                            Spacer(minLength: Gap.tight)
                             Text(verbatim: InterfaceLanguage.text("Live").uppercased()).foregroundStyle(colors.barBright)
                         } else if let usage = model.activeUsage {
                             Text(verbatim: "\(SiloGrid.windowShortName(minutes: usage.windowMinutes)) \(percent(usage.quotaPercent))")
@@ -1002,55 +845,39 @@ struct SiloFooters: View {
                                 Text(verbatim: "\(SiloGrid.windowShortName(minutes: secondary.windowMinutes)) \(percent(secondary.quotaPercent))")
                                     .foregroundStyle(colors.dim)
                             }
-                            Spacer(minLength: 4)
+                            Spacer(minLength: Gap.tight)
                             Text(verbatim: sampleAge(model.activeUsage, context: model.activeContext, at: timeline.date, missing: InterfaceLanguage.text("None").uppercased()).uppercased())
                                 .foregroundStyle(colors.dim)
                         } else {
                             Text(verbatim: InterfaceLanguage.text("No usage").uppercased()).foregroundStyle(colors.dim)
-                            Spacer(minLength: 4)
+                            Spacer(minLength: Gap.tight)
                             Text(verbatim: InterfaceLanguage.text("Idle").uppercased()).foregroundStyle(colors.dim)
                         }
                     }
                 }
             }
             .frame(width: instrumentsWidth)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .combine) }
         }
         .frame(height: compact ? SiloGrid.compactFooterHeight : SiloGrid.footerHeight)
-    }
-
-    private var projectName: String {
-        let name = URL(fileURLWithPath: model.activeProjectPath).lastPathComponent
-        return name.isEmpty ? InterfaceLanguage.text("No project") : name
-    }
-
-    private var cli: String {
-        guard let binary = space.resolution.binaryPath else { return InterfaceLanguage.text("None").uppercased() }
-        return URL(fileURLWithPath: binary).lastPathComponent
-    }
-
-    private var separator: some View {
-        Text(verbatim: ":")
-            .foregroundStyle(colors.rule.opacity(0.75))
-            .accessibilityHidden(true)
     }
 
     private func percent(_ value: Double) -> String { "\(value.formatted(.number.precision(.fractionLength(0))))%" }
 
     private var attention: String {
-        let pending = model.siloPendingApprovalCount
+        let pending = model.pendingApprovalCount
         if pending == 0 { return InterfaceLanguage.text("Nothing waiting") }
         return "\(pending) \(pending == 1 ? "approval" : "approvals") waiting"
     }
 
     private func cell<Content: View>(prominent: Bool, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 6) { content() }
-            .font(SiloType.mono(compact ? 9.5 : 10.5, .semibold))
-            .tracking(0.4)
+        HStack(spacing: Gap.close) { content() }
+            .font(SiloType.mono(.label, .semibold))
+            .tracking(Tracking.caps)
             .lineLimit(1)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Gap.close)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(prominent ? colors.bandFill.opacity(0.92) : colors.bandInactive.opacity(0.95))
-            .siloOutline(prominent ? colors.rule.opacity(0.8) : colors.rule.opacity(0.55), width: 1)
+            .background(prominent ? colors.bandFill.opacity(Light.full) : colors.bandInactive.opacity(Light.full))
+            .siloOutline(prominent ? colors.rule.opacity(Light.full) : colors.rule.opacity(Light.half), width: 1)
     }
 }

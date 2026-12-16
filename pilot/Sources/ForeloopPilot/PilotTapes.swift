@@ -12,7 +12,7 @@ struct PilotQuotaTapes: View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
             let windows = PilotQuota(sample: model.activeUsage)
             if let memory = model.activeMemory {
-                PilotTape(label: "RAM", unit: InterfaceLanguage.text("Used"), reading: PilotQuota.memory(memory), failed: false, style: style)
+                PilotTape(label: InterfaceLanguage.text("RAM"), unit: InterfaceLanguage.text("Used"), reading: PilotQuota.memory(memory), failed: false, style: style)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(InterfaceLanguage.text("Memory"))
                     .accessibilityValue(memory.spoken)
@@ -39,9 +39,15 @@ struct PilotQuotaTapes: View {
             return Text(verbatim: name)
                 .accessibilityValue(PilotQuota.spoken(window, limit: limit, failed: failed, at: date))
         }
-        return PilotTape(label: PilotQuota.label(first?.windowMinutes), unit: InterfaceLanguage.text("Used"), reading: first.map(reading),
+        func tapeLabel(_ minutes: Int?) -> String {
+            guard let minutes, minutes > 0 else { return InterfaceLanguage.text("Quota") }
+            if minutes == 10_080 { return InterfaceLanguage.text("Week") }
+            if minutes == 1_440 { return InterfaceLanguage.text("Day") }
+            return usageWindowShortTag(minutes)
+        }
+        return PilotTape(label: tapeLabel(first?.windowMinutes), shortTag: usageWindowShortTag(first?.windowMinutes), unit: InterfaceLanguage.text("Used"), reading: first.map(reading),
                          failed: failed, style: style, other: second.map {
-                             PilotTape.Window(label: PilotQuota.label($0.windowMinutes), reading: reading($0))
+                             PilotTape.Window(label: tapeLabel($0.windowMinutes), shortTag: usageWindowShortTag($0.windowMinutes), reading: reading($0))
                          })
             .accessibilityRepresentation {
                 VStack {
@@ -63,16 +69,16 @@ struct PilotContextTape: View {
                 let stale = context?.isStale(at: timeline.date) ?? false
                 let age = sampleAge(nil, context: context, at: timeline.date, missing: "")
                 return PilotQuota.context(used: used, stale: stale,
-                                          age: stale ? age.replacingOccurrences(of: "Stale · ", with: "") : age)
+                                          age: stale ? age.replacingOccurrences(of: InterfaceLanguage.text("Stale") + " · ", with: "") : age)
             }
             let capacity = context?.windowTokens
             // Context runs out at the foot, so its decision zone is the lower half.
             PilotTape(label: InterfaceLanguage.text("Context"), unit: InterfaceLanguage.text("Left"), reading: reading, failed: false, style: style,
                       zone: PilotScale.contextZone, capacity: capacity)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Context left")
+                .accessibilityLabel(InterfaceLanguage.text("Context left"))
                 .accessibilityValue([PilotQuota.spokenContext(reading),
-                                     capacity.map { "Window capacity \($0.formatted()) tokens" }]
+                                     capacity.map { InterfaceLanguage.format("Window capacity %@ tokens", $0.formatted()) }]
                     .compactMap { $0 }.joined(separator: ", "))
         }
         .padding(.leading, 4)
@@ -85,10 +91,12 @@ struct PilotContextTape: View {
 struct PilotTape: View {
     struct Window {
         let label: String
+        var shortTag: String? = nil
         let reading: PilotTapeReading
     }
 
     let label: String
+    var shortTag: String? = nil
     let unit: String
     let reading: PilotTapeReading?
     let failed: Bool
@@ -106,13 +114,13 @@ struct PilotTape: View {
             VStack(spacing: 6) {
                 VStack(spacing: 2) {
                     PilotKey(text: other == nil ? label : InterfaceLanguage.text("Quota"), color: style.ink, size: full ? 12 : 10)
-                    PilotKey(text: "% " + unit, color: style.secondary)
+                    PilotKey(text: reading == nil && !failed ? InterfaceLanguage.text("No sample") : "% " + unit, color: style.secondary)
                 }
                 .frame(height: full ? 34 : 26)
-                PilotFlightScale(values: values, label: label, reading: reading, other: other,
+                PilotFlightScale(values: values, label: shortTag ?? label, reading: reading, other: other,
                                  context: zone == PilotScale.contextZone, tones: style.pilot)
                     // Interpolate a changed reading only while it represents the same live instrument.
-                    .animation(reduceMotion ? nil : .timingCurve(0.22, 0.78, 0.24, 1, duration: 0.28), value: values)
+                    .animation(reduceMotion ? nil : WorkspaceMotion.enter(MotionStep.panel), value: values)
                     .id([reading == nil ? "" : label, other?.label ?? ""])
                     .opacity(entrance.fill)
                 VStack(spacing: 8) {
@@ -123,7 +131,6 @@ struct PilotTape: View {
                         if let other { foot(other.label, other.reading) }
                         if let capacity { capacityLabel(capacity) }
                     } else {
-                        Text(InterfaceLanguage.text("No sample")).font(PilotType.body(11)).foregroundStyle(style.secondary)
                         if let capacity { capacityLabel(capacity) }
                     }
                 }
@@ -134,9 +141,9 @@ struct PilotTape: View {
     }
 
     private func capacityLabel(_ capacity: Int) -> some View {
-        Text(verbatim: "\(capacity.formatted(.number.notation(.compactName))) max")
+        Text(verbatim: InterfaceLanguage.format("%@ max", capacity.formatted(.number.notation(.compactName))))
             .font(PilotType.value(11)).foregroundStyle(style.secondary)
-            .help("Context window: \(capacity.formatted()) tokens")
+            .help(InterfaceLanguage.format("Context window: %@ tokens", capacity.formatted()))
     }
 
     private func foot(_ name: String, _ sample: PilotTapeReading) -> some View {
@@ -222,7 +229,7 @@ private struct PilotFlightScale: View, @preconcurrency Animatable {
                 guard reading != nil || major else { continue }
                 let length: CGFloat = major ? 12 : tick.isMultiple(of: 5) ? 8 : 4
                 let edge = level + 0.5
-                line(CGPoint(x: x(axis - length), y: edge), CGPoint(x: x(axis), y: edge), major ? ink : fine)
+                line(CGPoint(x: x(axis - length), y: edge), CGPoint(x: x(axis), y: edge), major && reading != nil ? ink : fine)
                 let clearsFirst = abs(level - firstTab) > half + 8
                 let clearsSecond = other == nil || abs(level - secondTab) > half + 8
                 if major && reading != nil && clearsFirst && clearsSecond {
@@ -231,11 +238,8 @@ private struct PilotFlightScale: View, @preconcurrency Animatable {
                                 anchor: context ? .leading : .trailing)
                 }
             }
-            guard let reading else {
-                let dash = Text(verbatim: "--").font(PilotType.value(17, weight: .semibold))
-                canvas.draw(dash.foregroundStyle(secondary), at: CGPoint(x: x(axis - 23), y: size.height / 2))
-                return
-            }
+            // Until something is measured the scale stays unlit and unnumbered; its heading says so.
+            guard let reading else { return }
 
             func marker(_ value: Double, _ caption: String, warning: Bool, at position: CGFloat, tick: CGFloat) {
                 let w = width - 8
@@ -264,7 +268,7 @@ private struct PilotFlightScale: View, @preconcurrency Animatable {
                 let fontSize: CGFloat = small ? 16 : dual && digits.count == 3 ? 18 : 22
                 let number = Text(verbatim: digits).font(.system(size: fontSize, weight: .bold).monospacedDigit())
                 if dual {
-                    let name = caption == "Week" ? "WK" : caption.uppercased()
+                    let name = caption.uppercased()
                     let mark = Text(verbatim: name).font(PilotType.micro())
                     canvas.draw(mark.foregroundStyle(ground), at: CGPoint(x: x(15), y: position))
                 }
@@ -273,7 +277,7 @@ private struct PilotFlightScale: View, @preconcurrency Animatable {
             }
             marker(values.first, label, warning: reading.warns, at: firstTab, tick: firstY)
             if let other {
-                marker(values.second, other.label, warning: other.reading.warns, at: secondTab, tick: secondY)
+                marker(values.second, other.shortTag ?? other.label, warning: other.reading.warns, at: secondTab, tick: secondY)
             }
             if let limit {
                 let point = CGPoint(x: x(width - 4), y: y(limit))

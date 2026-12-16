@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import ForeloopCore
@@ -67,4 +68,25 @@ import Testing
     #expect(sample.physicalBytes == physical)
     #expect(sample.usedBytes > 0 && sample.usedBytes <= physical)
     #expect(sample.pressure != nil)
+}
+
+/// The kernel's own count for this process, which Activity Monitor shows. Memory is touched first, so a figure that
+/// leaves out part of it, or that counts shared and discardable pages, is far off.
+@Test func theAppsOwnFigureIsTheOneActivityMonitorShows() throws {
+    func kernel() throws -> Double {
+        var usage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+        }
+        try #require(result == 0)
+        return Double(usage.ri_phys_footprint) / 1_048_576
+    }
+    let block = UnsafeMutableRawPointer.allocate(byteCount: 64 << 20, alignment: 16_384)
+    defer { block.deallocate() }
+    memset(block, 1, 64 << 20)
+    // Other tests run at the same time, so the kernel is asked on both sides of the app's own reading.
+    let before = try kernel()
+    let own = try #require(SystemMemory.footprintMegabytes())
+    let after = try kernel()
+    #expect(own >= min(before, after) - 1 && own <= max(before, after) + 1, "The app read \(own) between \(before) and \(after)")
 }

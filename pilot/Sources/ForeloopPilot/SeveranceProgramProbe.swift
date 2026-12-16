@@ -111,7 +111,7 @@ struct SeveranceProgramProbe {
             }
         }
         model.showThemeInspector = false
-        model.workspaceSheet = .exploreAgents
+        model.openFloatingWindow(.exploreAgents)
         try await Task.sleep(for: .milliseconds(400))
         try snapshot("minimum-explore")
         model.setSeveranceGlow(0)

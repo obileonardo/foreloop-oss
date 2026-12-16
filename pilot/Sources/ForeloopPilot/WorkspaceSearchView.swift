@@ -4,7 +4,6 @@ import SwiftUI
 struct WorkspaceSearchView: View {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
-    @Environment(\.severanceProgramSize) private var programSize
     @State private var query = ""
     @State private var scope: Scope = .all
     @State private var results = WorkspaceSearch.Results()
@@ -28,106 +27,79 @@ struct WorkspaceSearchView: View {
     private var selected: WorkspaceSearch.Match? { results.matches.first { $0.id == selectedID } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                if style.layout.hasCustomIcons {
-                    CapsaGlyph(icon: .search, style: style.look.icons, size: 24, framed: true)
-                        .foregroundStyle(style.ink)
-                }
-                TextField("Search the workspace", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(style.uiFont(size: 16))
+        SheetFrame("Search", icon: .search, onClose: close) {
+            WorkspaceSegmentedPicker(label: "Search scope", selection: $scope,
+                                     options: Scope.allCases.map { .init(value: $0, title: InterfaceLanguage.text($0.rawValue)) })
+                .fixedSize()
+        } side: {
+            VStack(spacing: 0) {
+                WorkspaceSearchField("Search the workspace", text: $query)
                     .focused($focused)
                     .accessibilityIdentifier("workspace-search-field")
-                WorkspaceSegmentedPicker(label: "Search scope", selection: $scope,
-                                         options: Scope.allCases.map { .init(value: $0, title: $0.rawValue) },
-                                         style: style)
-                    .fixedSize()
-                WorkspaceIconButton(icon: .close, label: "Close Workspace Search", style: style, size: 26, action: close)
+                    .padding(Gap.inside)
+                WorkspaceRule()
+                SheetList(shows: selectedID.map(AnyHashable.init)) {
+                    ForEach(WorkspaceSearch.Source.allCases, id: \.self) { source in
+                        let matches = results.matches.filter { $0.source == source }
+                        if !matches.isEmpty {
+                            FieldLabel(source.rawValue)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, Gap.inside).padding(.top, Gap.inside).padding(.bottom, Gap.tight)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(matches) { result in
+                                SheetRow(title: result.title,
+                                         detail: result.source == .file ? result.text : URL(fileURLWithPath: result.projectPath).lastPathComponent,
+                                         selected: result.id == selectedID) { selectedID = result.id }
+                                    .accessibilityIdentifier("workspace-search-result-\(source)")
+                            }
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
+            .choosesRows(WorkspaceSearch.Source.allCases.flatMap { source in results.matches.filter { $0.source == source }.map(\.id) }, selection: $selectedID)
+        } content: {
             if searching {
-                Text("Searching…")
-                    .font(style.uiFont(size: 13))
-                    .foregroundStyle(style.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if results.matches.isEmpty {
+                WorkspaceProgress(label: "Searching…")
+            } else if let selected {
+                VStack(spacing: 0) {
+                    Text(verbatim: selected.title).font(style.titleFont(.title)).lineLimit(1).truncationMode(.middle)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, minHeight: Height.header, alignment: .leading)
+                        .padding(.horizontal, style.gaps.group)
+                    WorkspaceRule()
+                    SheetText(text: selected.text)
+                }
+            } else {
                 LayoutEmptyState(
                     category: .search,
                     message: search.query.isEmpty ? "Search commands, transcripts, memory, file names and text." : "No matches",
                     style: style
                 )
-            } else {
-                HStack(spacing: 0) {
-                    List(selection: $selectedID) {
-                        ForEach(WorkspaceSearch.Source.allCases, id: \.self) { source in
-                            let matches = results.matches.filter { $0.source == source }
-                            if !matches.isEmpty {
-                                Section(source.rawValue) {
-                                    ForEach(matches) { result in
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(verbatim: result.title).font(style.uiFont(size: 12, weight: .semibold))
-                                            Text(result.source == .file ? result.text : URL(fileURLWithPath: result.projectPath).lastPathComponent)
-                                                .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                                        }
-                                        .lineLimit(1).tag(result.id)
-                                        .accessibilityIdentifier("workspace-search-result-\(source)")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.plain).scrollContentBackground(.hidden).frame(width: 298)
-                    Rectangle().fill(style.border).frame(width: 1)
-                    if let selected {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(verbatim: selected.title).font(style.uiFont(size: 15, weight: .semibold))
-                                    .accessibilityAddTraits(.isHeader)
-                                Text(verbatim: selected.text).font(.system(size: 12, design: .monospaced))
-                            }
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                        }
-                        .background(style.terminal)
-                    } else {
-                        Spacer()
+            }
+        } foot: {
+            SheetStatus(status, alert: error != nil)
+            if let selected, let entry = selected.file {
+                WorkspaceButton("Quick Look") {
+                    guard let project = model.projects.entry(at: selected.projectPath),
+                          model.previewProjectFile(entry, from: project) else {
+                        error = "This file moved or changed. Search again for its current location."
+                        return
                     }
                 }
+            } else if let selected, selected.source == .history {
+                WorkspaceButton("Insert into Shell") { model.insertHistoryCommand(selected.text) }
+                    .disabled(model.activeSpaceID != "shell" || model.activeSpace.terminalState == nil)
             }
-            rule
-            HStack {
-                status
-                Spacer()
-                if let selected, let entry = selected.file {
-                    Button("Quick Look") {
-                        guard let project = model.projects.entry(at: selected.projectPath),
-                              model.previewProjectFile(entry, from: project) else {
-                            error = "This file moved or changed. Search again for its current location."
-                            return
-                        }
-                    }
-                } else if let selected, selected.source == .history {
-                    Button("Insert into Shell") { model.insertHistoryCommand(selected.text) }
-                        .disabled(model.activeSpaceID != "shell" || model.activeSpace.terminalState == nil)
-                }
-            }
-            .padding(.horizontal, 16).frame(height: 44)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: min(760, programSize?.width ?? 760), height: min(486, programSize?.height ?? 486))
         .onAppear { focused = true }
-        .onExitCommand(perform: close)
         .task(id: search) { await load(search) }
     }
 
-    private var status: some View {
-        let unavailable = WorkspaceSearch.Source.allCases.filter(results.unavailable.contains).map(\.rawValue)
-        let message = error ?? (unavailable.isEmpty
-            ? (results.limited ? "Some results are omitted. Refine your search." : "")
-            : "Some sources couldn’t be read: \(unavailable.joined(separator: ", "))")
-        return Text(message).font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(2)
+    private var status: String? {
+        if let error { return error }
+        let unavailable = WorkspaceSearch.Source.allCases.filter(results.unavailable.contains).map { InterfaceLanguage.text($0.rawValue) }
+        if !unavailable.isEmpty { return InterfaceLanguage.format("Some sources couldn’t be read: %@", unavailable.joined(separator: ", ")) }
+        return results.limited ? "Some results are omitted. Refine your search." : nil
     }
 
     private func load(_ request: Search) async {
@@ -151,6 +123,5 @@ struct WorkspaceSearchView: View {
         }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { model.closeSheet() }
 }

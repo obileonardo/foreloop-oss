@@ -102,10 +102,12 @@ extension TerminalInteractionProbe {
         let first = try await launched(codex, at: outside)
         let second = try await launched(codex, at: project)
         model.closeTab(first)
-        try confirm(false)
+        try await wait(for: "Missing first offer") { model.workspaceSheet == .sessionSummary }
+        await ProbeControls.exposeNativeHierarchy()
+        try await controls.press(InterfaceLanguage.text("Keep Session"))
         try require(codex.tabs.count == 2 && model.workspaceSheet == nil, "Cancelled close affected a session")
         model.closeTab(first)
-        try confirm()
+        try require(model.confirmation == nil, "Closing an agent asked twice")
         try await wait(for: "Missing initial offer") { model.workspaceSheet == .sessionSummary }
         await ProbeControls.exposeNativeHierarchy()
         try await snapshot("summary-ask")

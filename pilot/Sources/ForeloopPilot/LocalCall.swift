@@ -18,6 +18,8 @@ final class LocalCall: ObservableObject {
     @Published private(set) var casting = false
     @Published private(set) var screen: String?
     @Published private(set) var notice: String?
+    /// macOS asks for the microphone once. After a refusal only System Settings can change the answer.
+    var microphoneRefused: Bool { notice == InterfaceLanguage.text("Microphone access denied") }
     private let audio = CallSound()
     private var link: LocalCallLink?
     private var timeout: Task<Void, Never>?
@@ -31,6 +33,13 @@ final class LocalCall: ObservableObject {
     // The native probe supplies synthetic input and receives audio in memory.
     var fixtureAudio: ((Int, Data) -> Void)?
     var microphonePermission: () async -> Bool = { await CallSound.mayRecord() }
+
+    init() {
+        audio.lostMicrophone = { [weak self] in
+            self?.mute()
+            self?.notice = InterfaceLanguage.text("Audio device unavailable")
+        }
+    }
 
     func start(_ displayName: String, joining code: CallInvite? = nil) {
         guard !BuildVariant.isDaily, phase == .idle else { return }
@@ -92,6 +101,8 @@ final class LocalCall: ObservableObject {
             other = label
             phase = .connected
             timeout?.cancel()
+        case (.awaitingHost, .declined):
+            end("The host declined your request")
         case (.connected, .mic(let active)):
             peerMic = active
             if !active { audio.silence() }
@@ -218,7 +229,8 @@ final class LocalCall: ObservableObject {
         timeout?.cancel()
         timeout = nil
         epoch = UUID()
-        link?.close()
+        // Tell a guest who was turned away, so it does not look like a lost connection.
+        if host, phase == .admission { link?.close(saying: .declined) } else { link?.close() }
         link = nil
         stopCast()
         mute()

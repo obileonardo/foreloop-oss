@@ -242,7 +242,7 @@ extension PilotModel {
                 }
             }
         }
-        if workspaceSheet == .sessionSummary { workspaceSheet = nil }
+        if workspaceSheet == .sessionSummary { closeSheet() }
         return true
     }
 
@@ -254,7 +254,7 @@ extension PilotModel {
 
     func finishCurrentSummary(cancel: Bool = false) {
         sessionSummaries.advance(cancel: cancel)
-        if sessionSummaries.current == nil, workspaceSheet == .sessionSummary { workspaceSheet = nil }
+        if sessionSummaries.current == nil, workspaceSheet == .sessionSummary { closeSheet() }
         else { presentNextSummary() }
     }
 }

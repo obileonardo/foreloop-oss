@@ -72,6 +72,9 @@ extension ProjectVersions {
         "\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec):\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
     }
 
+    /// Unlike the modification date, no program can set this one back.
+    private static func changed(_ info: stat) -> Int { PromptCheckpoint.nanoseconds(info.st_ctimespec) }
+
     static func read(_ fd: Int32) throws -> (Entry, Data) {
         var before = stat(), after = stat()
         guard fstat(fd, &before) == 0, ProjectFileAccess.isRegularFile(before), before.st_nlink == 1,
@@ -85,11 +88,12 @@ extension ProjectVersions {
     }
 
     /// Enumerate by descriptor, then ask Git for the ignored subset before opening any candidate file.
-    static func scan(_ archive: Archive, including prior: [String] = [], reuseUnchanged: Bool = false) throws -> Scan {
+    static func scan(_ archive: Archive, including prior: [String] = [], reuseUnchanged: Bool = false,
+                     sent: () -> Int? = { nil }) throws -> Scan {
         var scan = Scan()
         var root = stat()
         guard fstat(archive.projectFD, &root) == 0 else { throw Failure.unsafe }
-        var candidates = [String: String]()
+        var candidates = [String: (stamp: String, changed: Int)]()
         var visited = 0
         var usesIgnore = false
         func collect(in folder: Int32, prefix: String) throws {
@@ -116,9 +120,13 @@ extension ProjectVersions {
                     }
                 } else if ProjectFileAccess.isRegularFile(info), info.st_nlink == 1,
                           info.st_size <= fileLimit, info.st_mode & 0o7000 == 0 {
-                    candidates[path] = stamp(info)
+                    candidates[path] = (stamp(info), changed(info))
                 } else { scan.skipped += 1 }
             }
+            // Read after the listing, so a file added or removed in the meantime shows here.
+            var listed = stat()
+            guard fstat(folder, &listed) == 0 else { throw Failure.stale }
+            scan.newest = max(scan.newest, changed(listed))
         }
         // A fresh file description gives each scan an independent directory cursor.
         try ProjectFileAccess.withDirectory(".", in: archive.projectFD, create: false) { try collect(in: $0, prefix: "") }
@@ -128,15 +136,43 @@ extension ProjectVersions {
         let ignored = try ignoredPaths(paths, archive: archive, usesIgnore: usesIgnore, scan: &scan)
         guard ignored.isDisjoint(with: prior) else { throw Failure.unsafe }
         var bytes = 0
-        for (path, stamp) in candidates {
+        var unread = [String: String]()
+        for (path, file) in candidates {
             try Task.checkCancellation()
             if ignored.contains(path) { scan.skipped += 1; continue }
-            if reuseUnchanged, let previous = archive.history.first?.files[path], previous.stamp == stamp {
-                scan.files[path] = previous
-                bytes += previous.bytes
-                guard bytes <= sizeLimit else { throw Failure.oversized }
+            scan.newest = max(scan.newest, file.changed)
+            guard reuseUnchanged, let previous = archive.history.first?.files[path], previous.stamp == file.stamp else {
+                unread[path] = file.stamp
                 continue
             }
+            scan.files[path] = previous
+            bytes += previous.bytes
+            guard bytes <= sizeLimit else { throw Failure.oversized }
+        }
+        // Reading takes a fraction of the time the privacy filter needs. Hold the contents first, so a request
+        // sent in the meantime rarely catches a file unread.
+        var held = [(path: String, data: Data)]()
+        var heldBytes = 0
+        func filter() throws {
+            for (path, data) in held {
+                try Task.checkCancellation()
+                try settle(&scan, in: archive, sent: sent)
+                guard let digest = scan.files[path]?.digest, archive.history.first?.files[path]?.digest == digest ||
+                      scan.content[digest] != nil || allowedText(data) else {
+                    scan.files[path] = nil
+                    scan.skipped += 1
+                    continue
+                }
+                bytes += data.count
+                guard bytes <= sizeLimit else { throw Failure.oversized }
+                scan.content[digest] = data
+            }
+            held.removeAll(keepingCapacity: true)
+            heldBytes = 0
+        }
+        for (path, stamp) in unread {
+            try Task.checkCancellation()
+            try settle(&scan, in: archive, sent: sent)
             let file = try withParent(path, root: archive.projectFD) { folder, name in
                 let fd = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
                 guard fd >= 0 else { throw Failure.stale }
@@ -144,19 +180,24 @@ extension ProjectVersions {
                 return try read(fd)
             }
             guard let (entry, data) = file, entry.stamp == stamp else { throw Failure.stale }
-            guard archive.history.first?.files[path]?.digest == entry.digest ||
-                  scan.content[entry.digest] != nil || allowedText(data) else { scan.skipped += 1; continue }
-            bytes += data.count
-            guard bytes <= sizeLimit else { throw Failure.oversized }
             scan.files[path] = entry
-            scan.content[entry.digest] = data
+            held.append((path, data))
+            heldBytes += data.count
+            if heldBytes > sizeLimit { try filter() }
         }
+        try filter()
         return scan
     }
 
-    /// A long capture can overlap another edit or checkout. Check again after writing
-    /// the private objects and before publishing the snapshot or restoring any source.
-    static func validate(_ scan: Scan, in archive: Archive) throws {
+    /// Once the request is sent, check that the files read so far are unchanged. From then on the agent may
+    /// edit them: this capture already holds their contents from before the request.
+    static func settle(_ scan: inout Scan, in archive: Archive, sent: () -> Int?) throws {
+        guard !scan.settled, sent() != nil else { return }
+        try validateFiles(scan, in: archive)
+        scan.settled = true
+    }
+
+    private static func validateFiles(_ scan: Scan, in archive: Archive) throws {
         for (path, entry) in scan.files {
             try Task.checkCancellation()
             let valid = try withParent(path, root: archive.projectFD) { folder, name in
@@ -165,6 +206,12 @@ extension ProjectVersions {
             }
             guard valid == true else { throw Failure.stale }
         }
+    }
+
+    /// A long capture can overlap another edit or checkout. Check again after writing
+    /// the private objects and before publishing the snapshot or restoring any source.
+    static func validate(_ scan: Scan, in archive: Archive) throws {
+        if !scan.settled { try validateFiles(scan, in: archive) }
         if let checkout = try checkoutRoot(archive) {
             let identity = try ChannelGitIdentity(checkout.path)
             guard scan.repository == identity.repository, scan.branch == identity.branch,

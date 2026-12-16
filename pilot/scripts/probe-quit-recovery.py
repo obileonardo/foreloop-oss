@@ -32,6 +32,95 @@ while IFS= read -r line; do
 done
 '''
 
+# Stands in for Claude, Antigravity and Grok. It prints its arguments and reports its conversation through the hooks and
+# status line Foreloop gives it, in the form each agent documents. It opens no connection.
+TALKING_FIXTURE = '''#!/usr/bin/python3
+import json, os, pathlib, subprocess, sys, uuid
+proof = pathlib.Path(os.environ["FORELOOP_QUIT_PROOF"])
+kind = pathlib.Path(sys.argv[0]).name
+given = sys.argv[1:]
+settings = {}
+if "--settings" in given:
+    at = given.index("--settings")
+    settings = json.loads(given[at + 1])
+    del given[at:at + 2]
+store = proof / "kept-conversations.txt"
+known = store.read_text().split() if store.exists() else []
+
+def run(command, payload):
+    subprocess.run(["/bin/sh", "-c", command], input=json.dumps(payload).encode(), stdout=subprocess.DEVNULL)
+
+def report(event, **more):
+    if kind == "agy":
+        run(settings["statusLine"]["command"], {"conversation_id": current, "agent_state": "idle"})
+        return
+    hooks = settings.get("hooks", {})
+    payload = {"hook_event_name": event, "session_id": current, **more}
+    if kind == "grok":
+        hooks = json.loads((proof / "home/.grok/hooks/foreloop-attention.json").read_text())["hooks"]
+        payload = {"hook_event_name": event, "sessionId": current}
+    for group in hooks.get(event, []):
+        for hook in group["hooks"]:
+            run(hook["command"], payload)
+
+print("ARGUMENTS [" + " ".join(given) + "]", flush=True)
+current = "" if kind == "agy" else str(uuid.uuid4())
+if given:
+    if kind == "agy":
+        report("loading")
+    current = given[1]
+    if current not in known:
+        print("No conversation found with that ID", flush=True)
+        sys.exit(1)
+report("SessionStart", source="resume" if given else "startup")
+print("READY", flush=True)
+for line in sys.stdin:
+    line = line.strip()
+    if line.startswith("say "):
+        if not current:
+            current = str(uuid.uuid4())
+        report("UserPromptSubmit", prompt=line)
+        report("Stop")
+        (proof / (line[4:] + ".id")).write_text(current)
+        with store.open("a") as saved:
+            saved.write(current + "\\n")
+    elif line == "/clear":
+        current = str(uuid.uuid4())
+        report("SessionStart", source="clear")
+    elif line.startswith("/resume "):
+        current = (proof / (line[8:] + ".id")).read_text()
+        report("SessionStart", source="resume")
+    elif line == "bad-id":
+        current = "--dangerously-skip-permissions"
+        report("UserPromptSubmit", prompt=line)
+        report("Stop")
+    print("DID " + line, flush=True)
+'''
+
+
+def check_conversations(executable, output, project, zdot):
+    """Reopens each pane's own conversation after the app is killed, from the arguments the stand-ins print."""
+    providers = project.parent / "bin"
+    for name in ("claude", "agy", "grok"):
+        (providers / name).write_text(TALKING_FIXTURE)
+        (providers / name).chmod(0o700)
+    evidence = output / "conversations"
+    (evidence / "home/.grok").mkdir(parents=True)
+    run_phase(executable, "talk", "workstation", LOOKS[0], evidence, project, zdot)
+    saved = (evidence / "QuitRecovery.json").read_text()
+    if "--dangerously" in saved or "before-clear" in saved:
+        raise RuntimeError("The recovery file holds more than conversation IDs")
+    gone = (evidence / "gone.id").read_text()
+    store = evidence / "kept-conversations.txt"
+    store.write_text(store.read_text().replace(gone + "\n", ""))
+    run_phase(executable, "return", "workstation", LOOKS[0], evidence, project, zdot)
+    for log in evidence.glob("*.log"):
+        if any(path.read_text() in log.read_text(errors="replace") for path in evidence.glob("*.id")):
+            raise RuntimeError(f"A conversation ID reached {log.name}")
+    for name in ("conversations-notice", "conversation-gone", "conversation-fresh"):
+        verify_capture(evidence / f"{name}.png")
+    return (evidence / "conversations.txt").read_text()
+
 
 def run_phase(executable, phase, layout, look, evidence, project, zdot):
     providers = project.parent / "bin"
@@ -39,13 +128,18 @@ def run_phase(executable, phase, layout, look, evidence, project, zdot):
                FORELOOP_QUIT_PROOF=str(evidence), FORELOOP_QUIT_PHASE=phase)
     command = [str(executable), "--probe-dir", str(evidence), "--probe-quit-recovery", phase, layout, look]
     with (evidence / f"{phase}.log").open("wb") as log:
-        if phase not in ("interrupt", "recover"):
+        if phase not in ("interrupt", "talk", "recover"):
             result = subprocess.run(command, env=env, cwd=project, stdout=log, stderr=subprocess.STDOUT, timeout=45)
         else:
             with subprocess.Popen(command, env=env, cwd=project, stdout=log, stderr=subprocess.STDOUT) as result:
                 try:
                     deadline = time.monotonic() + 45
                     while result.poll() is None and time.monotonic() < deadline:
+                        if phase == "talk" and (evidence / "ready.txt").is_file():
+                            result.kill()
+                            if result.wait(timeout=5) != -signal.SIGKILL:
+                                raise RuntimeError("Test process did not exit by SIGKILL")
+                            return
                         if phase == "interrupt" and (evidence / "ready.txt").is_file():
                             if len((evidence / "codex.interrupt.pids").read_text().splitlines()) == 2:
                                 result.kill()
@@ -60,12 +154,12 @@ def run_phase(executable, phase, layout, look, evidence, project, zdot):
                 finally:
                     if result.poll() is None:
                         result.kill()
-    if phase == "interrupt":
+    if phase in ("interrupt", "talk"):
         raise RuntimeError(f"Test app exited before interruption. See {evidence / 'interrupt.log'}")
     if result.returncode:
         raise RuntimeError(f"{layout} {look} {phase} exited {result.returncode}. See {evidence / (phase + '.log')}")
     expected = {"active": "active-confirmed.txt", "reopen": "reopen-verified.txt", "idle": "idle-requested.txt",
-                "recover": "recovered.txt", "clean": "clean.txt",
+                "recover": "recovered.txt", "return": "conversations.txt", "clean": "clean.txt",
                 "busy": "busy-verified.txt", "window-close": "edge-window-close.txt", "ended": "edge-ended.txt", "system-quit": "edge-system-quit.txt"}[phase]
     if phase in ("active", "system-quit"):
         sessions = json.loads((evidence / "QuitRecovery.json").read_text())["sessions"]
@@ -115,6 +209,7 @@ def main():
     parser.add_argument("app", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--layout", choices=LAYOUTS, help="Run one layout for a focused regression check")
+    parser.add_argument("--conversations-only", action="store_true", help="Only reopen the stand-ins' conversations")
     parser.add_argument("--crash-only", action="store_true", help="Only exercise the forced interruption matrix")
     args = parser.parse_args()
     executable = args.app.resolve() / "Contents/MacOS/ForeloopPilot"
@@ -141,7 +236,10 @@ def main():
         crash_zdot = project.parent / "crash-zdot"
         crash_zdot.mkdir()
         (crash_zdot / ".zshrc").write_text("unsetopt sharehistory\nHISTFILE=/dev/null\nPROMPT='FIXTURE_READY> '\n")
-        for look in LOOKS:
+        if not args.crash_only:
+            report.append(check_conversations(executable, output, project, zdot))
+            print(report[-1], flush=True)
+        for look in ([] if args.conversations_only else LOOKS):
             evidence = output / f"crash-{look}"
             evidence.mkdir()
             layout = args.layout or "workstation"
@@ -181,7 +279,7 @@ def main():
             report.append(f"{layout}, {look}: SIGKILL, Shell restoration, {action} and clean launch passed.")
             print(report[-1], flush=True)
         layouts = [args.layout] if args.layout else LAYOUTS
-        for layout in ([] if args.crash_only else layouts):
+        for layout in ([] if args.crash_only or args.conversations_only else layouts):
             for look in LOOKS:
                 evidence = output / f"{layout}-{look}"
                 evidence.mkdir()

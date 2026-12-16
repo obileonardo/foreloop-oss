@@ -10,7 +10,13 @@ struct WorkspaceView: View {
     @AppStorage("sessions.width", store: BuildVariant.preferences) private var sessionWidth = 242.0
     @State private var windowMetrics = WindowDragRegion.Metrics()
 
-    private var style: WorkspaceStyle { model.workspaceStyle }
+    /// Under the scale's small-window width the page grid takes its compact steps.
+    @State private var narrow = false
+    private var style: WorkspaceStyle {
+        var style = model.workspaceStyle
+        style.compact = narrow
+        return style
+    }
     private var showsInstruments: Bool {
         model.workspaceLayout == .severance ? model.showInlineMeters : model.showSidebar
     }
@@ -18,7 +24,14 @@ struct WorkspaceView: View {
     /// A Foreloop modal is over the window: what lies behind takes no clicks and no keyboard focus.
     private var modalOpen: Bool { model.workspaceSheet != nil || model.confirmation.map { !$0.quick } == true }
 
-    private var browsing: Bool { model.workspaceSheet?.isPage == true }
+    /// SwiftUI plays a transition only on the outermost view that comes or goes, so a layout that keeps its dialogs in a
+    /// container puts this on the container too. The palette is opened from the keyboard all day and never fades.
+    private var modalTransition: AnyTransition { model.workspaceSheet == .commandPalette ? .identity : .surface }
+
+    private var browsing: Bool { model.page != nil }
+
+    /// The header and the title bar stay live over a page. Only a dialog covers them.
+    private var dialogOpen: Bool { model.workspaceSheet.map { !$0.isPage } == true || model.confirmation.map { !$0.quick } == true }
 
     var body: some View {
         ZStack {
@@ -26,12 +39,13 @@ struct WorkspaceView: View {
             if !style.onCRT || browsing { modalPages(topInset: titleBarHeight) }
         }
         .padding(.top, windowMetrics.topInset)
+        .onGeometryChange(for: Bool.self) { DesignScale.isCompact(width: $0.size.width) } action: { narrow = $0 }
         .foregroundStyle(style.ink)
         .background(WindowBackdrop(style: style))
         .overlayPreferenceValue(TabAnchorKey.self) { anchors in
             if let preview = model.tabPreview, let anchor = anchors[preview.tab],
                let space = model.spaces.first(where: { $0.id == preview.space }),
-               !modalOpen, model.canChangeSpacePair, model.openWindows.isEmpty {
+               !modalOpen, model.canChangeSpacePair, model.terminalIsFree {
                 GeometryReader { geometry in
                     if preview.keyboard {
                         Color.clear.contentShape(Rectangle())
@@ -61,6 +75,7 @@ struct WorkspaceView: View {
                     SiloPopoverHost(model: model, popover: popover, theme: style.siloTheme, topInset: titleBarHeight,
                                     anchorX: x)
                 }
+                .transition(.surface)
             }
         }
         .overlayPreferenceValue(LayoutAnchorKey.self) { anchor in
@@ -69,17 +84,19 @@ struct WorkspaceView: View {
                     LayoutPopoverHost(model: model, style: style, anchor: geometry[anchor],
                                       size: geometry.size, titleHeight: titleBarHeight)
                 }
+                .transition(.surface)
             }
         }
         .onChange(of: model.showLayoutPopover || model.siloPopover != nil) { _, open in
             if open { model.defocusTerminal() }
-            else if !modalOpen, model.openWindows.isEmpty { model.restoreAfterSheet() }
+            else if !modalOpen, model.terminalIsFree { model.restoreAfterSheet() }
         }
         .environment(\.workspaceLayout, model.workspaceLayout)
         .environment(\.workspaceIconStyle, model.look.icons)
+        .environment(\.workspaceStyle, style)
         .overlay(alignment: .top) {
             SessionSummaryStatus(flow: model.sessionSummaries, style: style, modalOpen: modalOpen)
-                .padding(.top, windowMetrics.topInset + titleBarHeight + 8)
+                .padding(.top, windowMetrics.topInset + titleBarHeight + Gap.close)
         }
         .overlay {
             if let picker = model.workspaceSheet, picker.dismissesOnOutsideClick,
@@ -87,7 +104,7 @@ struct WorkspaceView: View {
                 PickerBackdrop {
                     guard model.workspaceSheet == picker, model.confirmation == nil else { return }
                     InterfaceSounds.shared.play(.dismissPicker)
-                    model.workspaceSheet = nil
+                    model.closeSheet()
                 }
                 .accessibilityHidden(true)
             }
@@ -115,130 +132,119 @@ struct WorkspaceView: View {
     @ViewBuilder private func modalPages(topInset: CGFloat = 0) -> some View {
         let question = model.confirmation.flatMap { $0.quick ? nil : $0 }
         if let sheet = model.workspaceSheet, !sheet.isPage {
-            WorkspaceModal(style: style, topInset: topInset, severanceChrome: sheetChrome(for: sheet)) {
+            WorkspaceModal(style: style, topInset: topInset, severanceChrome: sheetChrome(for: sheet), moves: sheet != .commandPalette) {
                 sheetContent(sheet).surfaceChrome(style)
             }
             .behindWorkspaceModal(question != nil)
             .opacity(style.onCRT && question != nil ? 0 : 1)
+            .transition(modalTransition)
             .zIndex(1)
         }
         if let question {
             let confirmChrome = SeveranceModalChrome(
-                path: "FORELOOP // CONFIRM",
-                code: "A-02",
+                title: "Confirm",
                 icon: question.returnCancels ? .approval : .shield,
-                iconStyle: style.look.icons,
-                closeLabel: question.cancelTitle,
+                closeLabel: "Close",
                 onClose: { model.answerConfirmation(question.id, allow: false) }
             )
-            WorkspaceModal(style: style, topInset: topInset, severanceChrome: confirmChrome) {
+            WorkspaceModal(style: style, topInset: topInset, severanceChrome: confirmChrome, centered: true) {
                 ModelConfirmation(model: model, question: question, style: style)
             }
+            .transition(.surface)
             .zIndex(2)
         }
     }
 
     private func sheetChrome(for sheet: WorkspaceSheet) -> SeveranceModalChrome {
-        let (path, code, icon, closeLabel): (String, String, WorkspaceIcon, String) = switch sheet {
-        case .commandPalette: ("FORELOOP // COMMAND", "FL-CMD / 01", .search, "Close Command Palette")
-        case .spacePairPicker: ("FORELOOP // SPLIT SPACE", "FL-SPL / 01", .columns, "Close Split Space")
-        case .history: ("FORELOOP // HISTORY", "FL-HIS / 01", .history, "Close History")
-        case .search: ("FORELOOP // SEARCH", "FL-SRC / 01", .search, "Close Search")
-        case .handoff: ("FORELOOP // HANDOFF", "FL-HND / 01", .workflow, "Close Handoff")
-        case .projectContext: ("FORELOOP // CONTEXT", "FL-CTX / 01", .file, "Close Context")
-        case .projectMemory: ("FORELOOP // MEMORY", "FL-MEM / 01", .memory, "Close Memory")
-        case .filePreview: ("FORELOOP // PREVIEW", "FL-PRV / 01", .file, "Close Preview")
-        case .skillLibrary: ("FORELOOP // SKILLS", "FL-SKL / 01", .skill, "Close Skills Library")
-        case .customSpace: ("FORELOOP // CUSTOM SPACE", "FL-SPC / 01", .terminal, "Close Custom Space")
-        case .usageHistory: ("FORELOOP // USAGE HISTORY", "FL-USE / 01", .activity, "Close Usage History")
-        case .commandCardDelivery: ("FORELOOP // CARD", "FL-ACT / 02", .terminal, "Close Card Review")
-        case .sessionSummary: ("FORELOOP // SUMMARY", "FL-MEM / 02", .memory, "Dismiss Summary")
-        case .commandActivity: ("FORELOOP // ACTIVITY", "FL-ACT / 01", .activity, "Close Activity")
-        case .projectOverview: ("FORELOOP // OVERVIEW", "FL-OVR / 01", .folder, "Close Overview")
-        case .projectTimeline: ("FORELOOP // TIMELINE", "FL-TML / 01", .activity, "Close Timeline")
-        case .projectTranscripts: ("FORELOOP // TRANSCRIPTS", "FL-TRN / 01", .file, "Close Transcripts")
-        case .newProject: ("FORELOOP // NEW PROJECT", "FL-NEW / 01", .folder, "Close New Project")
-        case .globalRules: ("FORELOOP // GLOBAL RULES", "FL-RUL / 01", .shield, "Close Global Rules")
-        case .platformAccounts: ("FORELOOP // ACCOUNTS", "FL-ACC / 01", .bot, "Close Accounts")
-        case .mcpInventory: ("FORELOOP // MCP HUB", "FL-MCP / 01", .mcp, "Close MCP Hub")
-        case .lookFile: ("FORELOOP // LOOK FILE", "FL-LKF / 01", .looks, "Close Look File")
-        case .workspaceExport: ("FORELOOP // EXPORT", "FL-EXP / 01", .externalLink, "Close Export")
-        case .diagnostics: ("FORELOOP // DIAGNOSTICS", "FL-DGN / 01", .activity, "Close Diagnostics")
-        case .projectWork: ("FORELOOP // WORK", "FL-PRJ / 04", .layers, "Close Work")
-        case .agentActivity: ("FORELOOP // ACTIVITY", "FL-AGT / 02", .agentActivity, "Close Activity")
-        case .agents: ("FORELOOP // AGENTS", "FL-AGT / 01", .bot, "Close Agents")
-        case .channels: ("FORELOOP // CHANNELS", "FL-CHN / 01", .channel, "Close Channels")
-        case .approvals: ("FORELOOP // APPROVALS", "FL-APR / 05", .approval, "Close Approvals")
-        case .setup: ("FORELOOP // SETUP", "FL-STP / 01", .settings, "Close Setup")
-        case .exploreAgents: ("FORELOOP // EXPLORE AGENTS", "FL-AGT / 03", .bot, "Close Explore Agents")
-        case .installCLI: ("FORELOOP // INSTALL CLI", "FL-INS / 01", .terminal, "Close Install")
+        // The same names the dialogs carry in the other layouts, where they have a header of their own.
+        let (title, icon): (String, WorkspaceIcon) = switch sheet {
+        case .commandPalette: ("Enter system command", .command)
+        case .spacePairPicker: ("Open Space Beside", .columns)
+        case .history: ("Shell History", .history)
+        case .search: ("Search", .search)
+        case .handoff: ("Move Project", .workflow)
+        case .projectContext: ("Project Context", .file)
+        case .projectMemory: ("Project Memory", .memory)
+        case .filePreview: ("Quick Look", .file)
+        case .skillLibrary: ("Skills Library", .skill)
+        case .customSpace: ("Add Custom Space", .terminal)
+        case .usageHistory: ("Usage History", .activity)
+        case .commandCardDelivery: ("Send Command Card", .terminal)
+        case .sessionSummary: ("Session Summary", .memory)
+        case .commandActivity: ("Command Activity", .activity)
+        case .projectOverview: ("Project Overview", .folder)
+        case .projectTimeline: ("Project Timeline", .history)
+        case .projectTranscripts: ("Project Transcripts", .file)
+        case .newProject: ("New Work Method Project", .folder)
+        case .globalRules: ("Global Rules", .shield)
+        case .platformAccounts: ("Platform Accounts", .bot)
+        case .mcpInventory: ("MCP Servers", .mcp)
+        case .lookFile: ("Import or Export Look", .looks)
+        case .workspaceExport: ("Export Workspace", .externalLink)
+        case .diagnostics: ("Foreloop Diagnostics", .activity)
+        case .projectWork: ("Work", .layers)
+        case .agentActivity: ("Activity", .agentActivity)
+        case .agents: ("Agents", .bot)
+        case .channels: ("Channels", .channel)
+        case .setup: ("Set Up Foreloop", .settings)
+        case .installCLI: ("Install", .terminal)
+        case .remoteHosts: ("Remote Hosts", .terminal)
         }
         return SeveranceModalChrome(
-            path: path,
-            code: code,
+            title: title,
             icon: icon,
-            iconStyle: style.look.icons,
-            closeLabel: closeLabel,
+            closeLabel: InterfaceLanguage.format("Close %@", InterfaceLanguage.text(title)),
             onClose: {
                 if sheet == .commandCardDelivery { model.closeCommandCardReview() }
                 else if sheet == .sessionSummary { model.finishCurrentSummary(cancel: model.sessionSummaries.canCancel) }
-                else { model.workspaceSheet = nil }
+                else { model.closeSheet() }
             }
         )
     }
 
     private var windowContent: some View {
         VStack(spacing: 0) {
-            if browsing {
-                HStack(spacing: 16) {
-                    ThemeLogoMark(layout: style.layout, color: style.ink, secondary: style.secondary, size: 17)
-                    Text(verbatim: (model.workspaceSheet == .channels || model.workspaceSheet == .projectWork) ? model.inspectedProject?.name ?? model.activeProjectName : model.activeProjectName)
-                        .lineLimit(1).truncationMode(.middle).font(style.uiFont(size: 13, weight: .semibold))
-                    Spacer()
-                    WorkspaceActions(model: model, style: style, browsing: true).layoutPriority(1)
-                    Spacer()
-                    if !BuildVariant.isDaily { TestBuildBadge(style: style) }
-                    SoundControl(style: style)
-                }
-                .titleBarPlacement(style, metrics: windowMetrics, trailing: 20)
-                .frame(height: titleBarHeight, alignment: .top)
-                .background(WindowDragRegion(compact: compactTitleBar) { windowMetrics = $0 })
-                .behindWorkspaceModal(model.confirmation?.quick == false)
-            } else if model.workspaceMode == .studio {
-                titleBar.behindWorkspaceModal(modalOpen)
+            if model.workspaceMode == .studio {
+                titleBar.behindWorkspaceModal(dialogOpen)
             } else {
                 Color.clear.frame(height: WindowLights.bandHeight(compact: compactTitleBar))
                     .background(WindowDragRegion(compact: compactTitleBar) { windowMetrics = $0 })
                     .overlay {
-                        HStack {
-                            Spacer()
-                            WorkspaceActions(model: model, style: style)
-                            Spacer()
-                            SoundControl(style: style)
+                        HeaderRow {
+                            HStack(spacing: Gap.close) {
+                                if browsing { TerminalKey(model: model) } else {
+                                    ThemeLogoMark(layout: style.layout, color: style.ink, secondary: style.secondary, size: style.glyphs.control)
+                                }
+                            }
+                            HeaderKeys(model: model)
+                            SoundControl()
                         }
-                        .titleBarPlacement(style, metrics: windowMetrics, trailing: 12)
+                        .titleBarPlacement(style, metrics: windowMetrics, trailing: Gap.inside)
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .behindWorkspaceModal(modalOpen)
+                        .behindWorkspaceModal(dialogOpen)
                     }
             }
             GeometryReader { _ in
                 ZStack {
                     WorkspaceLayouts(model: model, style: style)
-                        .behindWorkspaceModal(modalOpen)
+                        .behindWorkspaceModal(dialogOpen)
                         .overlayPreferenceValue(TerminalSlotKey.self) { anchor in
                             GeometryReader { geometry in
                                 // The native surfaces stay mounted while chrome changes around the viewport.
                                 let frame = anchor.map { geometry[$0] } ?? CGRect(origin: .zero, size: geometry.size)
                                 ZStack {
                                     sessionArea(width: frame.width)
-                                        .opacity(anchor != nil ? 1 : 0)
+                                        .opacity(anchor != nil && !browsing ? 1 : 0)
                                         .allowsHitTesting(anchor != nil && !modalOpen)
                                         .behindWorkspaceModal(modalOpen)
                                     // In Severance, draggable overlapping windows live strictly inside the CRT screen.
-                                    if style.onCRT, !model.openWindows.isEmpty {
-                                        FloatingWindowsOverlay(model: model, style: style)
+                                    if style.onCRT, !browsing, !model.openWindows.isEmpty {
+                                        FloatingWindowsOverlay(model: model, windows: model.openWindows, style: style)
                                             .modifier(SeveranceProgramSurface(model: model, needsGlass: false))
                                             .behindWorkspaceModal(modalOpen)
+                                            .transition(.surface)
+                                            // SwiftUI lets a view that is leaving slip behind the live terminal.
+                                            .zIndex(1)
                                     }
                                 }
                                 .frame(width: frame.width, height: frame.height)
@@ -254,7 +260,7 @@ struct WorkspaceView: View {
                                     if let anchor {
                                         let tubeFrame = geometry[anchor]
                                         CRTTube()
-                                            .fill(Color(hex: "#010A14").opacity(0.32))
+                                            .fill(Color(hex: "#010A14").opacity(Light.mid))
                                             .contentShape(CRTTube())
                                             .onTapGesture {}
                                             .frame(width: tubeFrame.width, height: tubeFrame.height)
@@ -262,13 +268,14 @@ struct WorkspaceView: View {
                                             .accessibilityHidden(true)
                                     } else {
                                         Rectangle()
-                                            .fill(Color(hex: "#010A14").opacity(0.32))
+                                            .fill(Color(hex: "#010A14").opacity(Light.mid))
                                             .contentShape(Rectangle())
                                             .onTapGesture {}
                                             .frame(width: geometry.size.width, height: geometry.size.height)
                                             .accessibilityHidden(true)
                                     }
                                 }
+                                .transition(modalTransition)
                             }
                         }
                         // Keep Severance modals centered in the terminal aperture above the whole-CRT tint (#121).
@@ -283,10 +290,25 @@ struct WorkspaceView: View {
                                         .clipped()
                                         .position(x: frame.midX, y: frame.midY)
                                 }
+                                .transition(modalTransition)
                             }
                         }
+                        // A page stands under the header, where the session was.
+                        .overlayPreferenceValue(PageSlotKey.self) { anchor in
+                            if let page = model.page {
+                                GeometryReader { geometry in
+                                    let frame = anchor.map { geometry[$0] } ?? CGRect(origin: .zero, size: geometry.size)
+                                    WorkspacePages(model: model, page: page, style: style)
+                                        .surfaceChrome(style)
+                                        .frame(width: frame.width, height: frame.height)
+                                        .position(x: frame.midX, y: frame.midY)
+                                        .behindWorkspaceModal(model.confirmation?.quick == false || model.pageBehind != nil)
+                                }
+                            }
+                        }
+                        .gridEdges()
                         .overlayPreferenceValue(DrawingAnchors.self) { anchors in
-                            if style.chrome == .controlPanel, !model.showSpaceOverview, let terminal = model.activeSpace.terminalState {
+                            if style.chrome == .controlPanel, !browsing, !model.showSpaceOverview, let terminal = model.activeSpace.terminalState {
                                 DrawingDimensions(terminal: terminal, anchors: anchors, style: style)
                                     .accessibilityHidden(model.showSidebar)
                             }
@@ -306,22 +328,13 @@ struct WorkspaceView: View {
                         }
                     // In One Silo, Workstation and Roadster, floating draggable windows live over the workspace canvas
                     // without ever displacing or squeezing the layout sideways.
-                    if !style.onCRT, !model.openWindows.isEmpty {
-                        FloatingWindowsOverlay(model: model, style: style)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                    if !style.onCRT, !browsing, !model.openWindows.isEmpty {
+                        FloatingWindowsOverlay(model: model, windows: model.openWindows, style: style)
+                            .padding(.horizontal, style.gaps.group)
+                            .padding(.vertical, Gap.inside)
                             .behindWorkspaceModal(modalOpen)
-                    }
-                }
-                // Keep every native terminal at its current size and retain its PTY during navigation.
-                .opacity(browsing ? 0 : 1)
-                .allowsHitTesting(!browsing)
-                .accessibilityHidden(browsing)
-                .overlay {
-                    if let page = model.workspaceSheet, page.isPage {
-                        WorkspacePages(model: model, page: page, style: style)
-                            .surfaceChrome(style)
-                            .behindWorkspaceModal(model.confirmation?.quick == false)
+                            .transition(.surface)
+                            .zIndex(1)
                     }
                 }
             }
@@ -360,7 +373,7 @@ struct WorkspaceView: View {
             case .projectMemory:
                 if let project = model.inspectedProject { ProjectMemoryView(model: model, project: project, style: style) }
             case .filePreview:
-                if let file = model.projectFilePreview { ProjectFilePreview(file: file, style: style) { model.workspaceSheet = nil } }
+                if let file = model.projectFilePreview { ProjectFilePreview(file: file, style: style) { model.closeSheet() } }
             case .skillLibrary:
                 SkillLibraryView(model: model, style: style)
             case .customSpace:
@@ -372,7 +385,7 @@ struct WorkspaceView: View {
             case .sessionSummary: SessionSummaryPage(model: model, flow: model.sessionSummaries, style: style)
             case .commandActivity:
                 if let terminal = model.activeSpace.terminalState {
-                    CommandActivityView(model: model, terminal: terminal, style: style) { model.workspaceSheet = nil }
+                    CommandActivityView(model: model, terminal: terminal, style: style) { model.closeSheet() }
                 }
             case .projectOverview:
                 if let project = model.inspectedProject { ProjectOverviewView(model: model, project: project, style: style) }
@@ -395,53 +408,31 @@ struct WorkspaceView: View {
             case .diagnostics:
                 DiagnosticsView(model: model, style: style)
             case .agents, .channels, .agentActivity, .projectWork: EmptyView()
-            case .approvals:
-                ApprovalsView(model: model, style: style)
             case .setup:
                 ForeloopSetupView(model: model, style: style)
-            case .exploreAgents:
-                ExploreAgentsView(model: model, style: style)
+            case .remoteHosts:
+                RemoteHostsView(model: model, style: style)
             case .installCLI:
                 if let plan = model.pendingInstall {
-                    InstallConfirmationView(model: model, plan: plan, style: style).frame(width: 620)
+                    InstallConfirmationView(model: model, plan: plan, style: style)
                 }
         }
     }
 
-    /// The title bar: the layout's own top edge (D-034), over the window's drag region. Severance's is the housing's
-    /// top bezel in the palette's ink and type; the control panel's is a row of key-and-value chips after a tracked
-    /// wordmark (D-035); Silo and Roadster draw their own.
+    /// The title bar: the layout's own top edge (D-034), over the window's drag region.
     private var titleBar: some View {
-        titleBarContent
-            .frame(height: titleBarHeight, alignment: .top)
-            .background(WindowDragRegion(compact: compactTitleBar) { metrics in
-                if metrics != windowMetrics { windowMetrics = metrics }
-            })
-            .background {
-                if style.chrome == .controlPanel { style.drawingSurface }
+        Group {
+            if style.chrome == .siloRegister {
+                SiloTitleBar(model: model, style: style, metrics: windowMetrics, showsInstruments: showsInstruments)
+            } else {
+                TitleBar(model: model, showsInstruments: showsInstruments, metrics: windowMetrics)
             }
-    }
-
-    @ViewBuilder private var titleBarContent: some View {
-        switch style.chrome {
-        case .controlPanel:
-            // Shorten the wordmark and the Test badge before squeezing the project out of its control.
-            ViewThatFits(in: .horizontal) {
-                TitleBarRow(model: model, style: style, showsInstruments: showsInstruments, pills: true, keys: true)
-                TitleBarRow(model: model, style: style, showsInstruments: showsInstruments, pills: true, keys: false)
-                TitleBarRow(model: model, style: style, showsInstruments: showsInstruments, pills: true, keys: false, compact: true)
-            }
-            .titleBarPlacement(style, metrics: windowMetrics, trailing: ControlPanelInsets.sides)
-            .frame(height: titleBarHeight, alignment: .top)
-            .overlay(alignment: .bottom) { Rectangle().fill(style.bracket).frame(height: 1) }
-        case .siloRegister:
-            SiloTitleBar(model: model, style: style, metrics: windowMetrics, showsInstruments: showsInstruments)
-        case .severanceHousing:
-            // The navy housing's top edge carries the title bar (D-034, D-060).
-            StandardTitleBar(model: model, style: style, metrics: windowMetrics, showsInstruments: showsInstruments)
-        case .pilotHUD:
-            PilotTitleBar(model: model, style: style, metrics: windowMetrics, showsInstruments: showsInstruments)
         }
+        .frame(height: titleBarHeight, alignment: .top)
+        .background(WindowDragRegion(compact: compactTitleBar) { metrics in
+            if metrics != windowMetrics { windowMetrics = metrics }
+        })
+        .background { if style.chrome == .controlPanel { style.drawingSurface } }
     }
 
     @State private var previewTerminalShare = 0.42
@@ -449,7 +440,7 @@ struct WorkspaceView: View {
     // Size the drawer against the actual terminal aperture, after instruments and glass margins.
     // Keeping it inside this slot leaves the monitor, meters, and keyboard shortcuts stationary.
     private func sessionArea(width: CGFloat) -> some View {
-        let reserve: CGFloat = model.projectPreview != nil || model.spacePair != nil ? 840 : 590
+        let reserve: CGFloat = model.projectPreview != nil || model.spacePair != nil ? 840 : 420
         let docked = width >= reserve + 200
         let maximum = docked ? min(400, width - reserve) : min(340, max(0, width - 18))
         let drawer = min(max(200, sessionWidth), maximum)
@@ -457,9 +448,11 @@ struct WorkspaceView: View {
         return previewSplit(width: max(0, width - occupied))
             .padding(.leading, occupied)
             .overlay(alignment: .leading) {
-                if sessionsVisible && (docked || (!modalOpen && model.openWindows.isEmpty)) {
+                if sessionsVisible && (docked || (!modalOpen && model.terminalIsFree)) {
                     SessionsSidebar(model: model, style: style, width: drawer, maximum: maximum,
                                     preferred: $sessionWidth, overlaysTerminal: !docked) {
+                        // The list says it closed by itself, a moment later.
+                        InterfaceSounds.shared.soundsLater()
                         sessionsVisible = false
                         model.restoreAfterSheet()
                     }
@@ -487,7 +480,7 @@ struct WorkspaceView: View {
                 SpacePairDivider(style: style, fraction: previewTerminalShare, usableWidth: usable,
                                  preview: { if let value = $0 { previewTerminalShare = min(0.65, max(0.35, value)) } },
                                  save: { previewTerminalShare = min(0.65, max(0.35, $0)) },
-                                 label: "Terminal width", hint: "Resize terminal and preview")
+                                 label: InterfaceLanguage.text("Terminal width"), hint: InterfaceLanguage.text("Resize terminal and preview"))
                     .frame(width: 12)
                     .offset(x: terminalWidth - 5)
             }
@@ -498,7 +491,7 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             // Silo draws its tabs as the register's pane headers, around the terminal (#33).
             if model.workspaceMode != .focus && model.activeSpace.tabs.count > 1 && style.chrome != .siloRegister {
-                TerminalTabsBar(space: model.activeSpace, model: model, style: style)
+                TerminalTabStrip(model: model, space: model.activeSpace)
             }
             if model.workspaceMode != .focus, (model.activeSpace.activeTab?.layout.paneIDs.count ?? 0) > 1 {
                 TerminalPaneBar(space: model.activeSpace, model: model, style: style)
@@ -512,21 +505,19 @@ struct WorkspaceView: View {
                     .id(draft.id)
             }
             if model.workspaceMode != .focus, let handoff = model.activeHandoff {
-                HStack(spacing: 8) {
-                    CapsaGlyph(icon: style.layout.hasCustomIcons ? .workflow : .folder, style: style.look.icons, size: 14)
-                    Text("Handoff from \(handoff.from)").lineLimit(1)
-                    Spacer(minLength: 4)
-                    Button("Insert Context", action: model.insertHandoff).quietButton(style)
+                HStack(spacing: Gap.close) {
+                    CapsaGlyph(icon: style.layout.hasCustomIcons ? .workflow : .folder, size: style.glyphs.control)
+                    Text(verbatim: InterfaceLanguage.format("Handoff from %@", handoff.from)).font(style.uiFont(.label, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: Gap.tight)
+                    WorkspaceButton("Insert Context", role: .quiet, action: model.insertHandoff)
                         .disabled(model.activeSpace.terminalStatus != .open)
-                        .accessibilityLabel("Insert context into \(handoff.target)")
-                    WorkspaceIconButton(icon: .close, label: "Dismiss Handoff", style: style, size: 26,
-                                        action: model.dismissHandoff)
+                        .accessibilityLabel(InterfaceLanguage.spoken(InterfaceLanguage.text("Insert Context"), about: handoff.target))
+                    WorkspaceIconButton(icon: .close, label: "Dismiss Handoff", action: model.dismissHandoff)
                 }
-                .font(style.uiFont(size: 12, weight: .medium))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(style.consoleReadout)
-                .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1) }
+                .padding(.leading, Gap.inside).padding(.trailing, Gap.close)
+                .frame(height: Height.row)
+                .background { TabStripGround() }
+                .overlay(alignment: .bottom) { WorkspaceRule(.quiet) }
             }
             if let find = model.find {
                 TerminalFindBar(find: find, style: style) {
@@ -542,10 +533,10 @@ struct WorkspaceView: View {
                         PilotStartCards(model: model, space: space, style: style,
                                         meterError: (antigravity || space.id == "claude") && enabled && failed)
                     } else {
-                        TerminalPlaceholder(space: space, style: style, metersEnabled: enabled, metersError: failed) {
+                        TerminalPlaceholder(space: space, style: style, metersEnabled: enabled, metersError: failed, start: {
                             model.selectSpace(id: space.id)
                             model.startActiveSpace()
-                        }
+                        }, place: SessionPlace(space: space, projectPath: model.activeProjectPath).displayedPath)
                     }
                 } else {
                     MissingCLICard(model: model, space: space, style: style)
@@ -569,7 +560,7 @@ struct WorkspaceView: View {
 extension View {
     /// A title bar row's place in the bar: in the bar's type, after the traffic lights, centred on them.
     func titleBarPlacement(_ style: WorkspaceStyle, metrics: WindowDragRegion.Metrics, trailing: CGFloat) -> some View {
-        font(style.uiFont(size: 12, weight: .medium))
+        font(style.uiFont(.label, weight: .medium))
             .padding(.leading, metrics.leadingInset)
             .padding(.trailing, trailing)
             .frame(height: 28)
@@ -586,165 +577,17 @@ private struct ChannelDraftBar: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             CapsaGlyph(icon: .channel, style: style.look.icons, size: 14)
             Text(draft.channel.name + " · " + draft.command.text).lineLimit(1).help(draft.draftText)
             Spacer()
             Button(draft.draftText.contains(where: \.isNewline) ? "Copy Draft" : "Insert Draft", action: insert)
-                .quietButton(style).disabled(space.terminalStatus != .open)
+                .buttonStyle(WorkspaceButtonStyle(role: .quiet)).disabled(space.terminalStatus != .open)
                 .accessibilityIdentifier("channel.draft.insert." + draft.id.uuidString)
-            WorkspaceIconButton(icon: .close, label: "Dismiss Channel Draft", style: style, size: 26, action: dismiss)
+            WorkspaceIconButton(icon: .close, label: "Dismiss Channel Draft", action: dismiss)
         }
-        .font(style.uiFont(size: 12, weight: .medium)).padding(.horizontal, 12).frame(height: 36)
+        .font(style.uiFont(.label, weight: .medium)).padding(.horizontal, Gap.inside).frame(height: 36)
         .background(style.consoleReadout)
-    }
-}
-
-struct StandardTitleBar: View {
-    @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
-    let metrics: WindowDragRegion.Metrics
-    let showsInstruments: Bool
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            TitleBarRow(model: model, style: style, showsInstruments: showsInstruments, pills: false, keys: false)
-            TitleBarRow(model: model, style: style, showsInstruments: showsInstruments, pills: false, keys: false, compact: true)
-        }
-        .titleBarPlacement(style, metrics: metrics, trailing: 24)
-    }
-}
-
-/// The title bar's controls in a row. On the control panel they are key-and-value chips (D-035).
-struct TitleBarRow: View {
-    @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
-    let showsInstruments: Bool
-    let pills: Bool
-    let keys: Bool
-    var compact = false
-
-    var body: some View {
-        HStack(spacing: compact ? 7 : pills ? 10 : 12) {
-            HStack(spacing: 7) {
-                ThemeLogoMark(layout: style.layout, color: style.ink, secondary: style.secondary, size: style.onCRT ? 17 : 16)
-                if !compact {
-                    Text(style.onCRT ? "FORELOOP" : "Foreloop")
-                        .font(style.onCRT ? SeveranceFace.font(14) : style.uiFont(size: 14, weight: .semibold))
-                        .tracking(style.onCRT ? 1.2 : (pills ? 0.8 : -0.2))
-                        .textCase(pills ? .uppercase : nil)
-                        .fixedSize()
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Foreloop")
-            .accessibilityAddTraits(.isHeader)
-            if !BuildVariant.isDaily && !style.onCRT { TestBuildBadge(style: style, compact: compact) }
-            if !pills && !compact { Rectangle().fill(style.border).frame(width: 1, height: 14).padding(.horizontal, 2) }
-            HStack(spacing: pills ? 1 : 2) {
-                TitleBarButton(icon: .folder, key: keys ? InterfaceLanguage.text("Project") : nil, title: model.activeProjectName,
-                               showsChevron: true, selected: model.showProjects, style: style) { model.toggleProjects() }
-                    .frame(minWidth: keys ? 124 : 90)
-                    .accessibilityLabel("Project: \(model.activeProjectName)")
-                    .help("\(model.activeProjectName) · \(InterfaceLanguage.text("Find Project")) (\(model.shortcut(.projects).label))")
-                LayoutMenuButton(model: model, style: style, showsKey: keys)
-            }
-            // Offered its width before the spacer takes a share, so a short project name never truncates while the
-            // bar has room; a long one still truncates here rather than pushing the controls on the right out.
-            .layoutPriority(1)
-            WorkspaceActions(model: model, style: style)
-                .frame(maxWidth: .infinity)
-            Spacer(minLength: 0)
-                .overlay {
-                    if style.layout == .workstation {
-                        GeometryReader { box in
-                            if box.size.width > 126 {
-                                HStack(spacing: 10) {
-                                    Rectangle().fill(style.border).frame(height: 1)
-                                    TimelineView(.everyMinute) { tick in
-                                        Text(tick.date, style: .time)
-                                            .font(style.monoFont(size: 12, weight: .medium))
-                                            .foregroundStyle(style.mist)
-                                            .fixedSize()
-                                    }
-                                    Rectangle().fill(style.border).frame(height: 1)
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(height: box.size.height)
-                            }
-                        }
-                    }
-                }
-                .allowsHitTesting(false)
-            HStack(spacing: pills ? 1 : compact ? 4 : 8) {
-                SoundControl(style: style)
-                TitleBarButton(icon: .shield, title: compact ? model.channelPolicy.indicator : InterfaceLanguage.text("Approvals"),
-                               detail: compact ? nil : model.channelPolicy.indicator, showsChevron: pills && !compact,
-                               statusDot: !compact, selected: model.openWindows.contains(.approvals), style: style, action: model.showApprovals)
-                    .accessibilityLabel("Approvals: \(model.channelPolicy.displayName)")
-                    .help(model.channelPolicy.explanation)
-                TitleBarButton(icon: .sidebar, title: InterfaceLanguage.text("Instruments"), detail: pills ? (showsInstruments ? InterfaceLanguage.text("On") : InterfaceLanguage.text("Off")) : nil,
-                               selected: showsInstruments, style: style) {
-                    model.toggleInstruments()
-                }
-                .accessibilityLabel(InterfaceLanguage.text("Instruments"))
-                .accessibilityValue(showsInstruments ? InterfaceLanguage.text("Shown") : InterfaceLanguage.text("Hidden"))
-                .help(Text(verbatim: "Toggle Instruments (\(model.shortcut(.instruments).label))"))
-                TitleBarButton(icon: .looks, key: keys ? InterfaceLanguage.text("Look") : nil, title: style.look.preset.name, showsChevron: pills,
-                               selected: model.showThemeInspector, style: style) { model.showThemeInspector.toggle() }
-                    .accessibilityLabel("Look: \(style.look.preset.name)")
-                    .help("Toggle Looks (\(model.shortcut(.looks).label))")
-            }
-            .fixedSize()
-        }
-    }
-}
-
-/// Marks the separate test build in the title bar, so it is never mistaken for the daily app.
-struct TestBuildBadge: View {
-    let style: WorkspaceStyle
-    var compact = false
-
-    var body: some View {
-        let controlPanel = style.chrome == .controlPanel
-        let onCRT = style.onCRT
-        Text(compact ? "TEST" : InterfaceLanguage.text("Test build"))
-            .textCase(controlPanel || onCRT ? .uppercase : nil)
-            .font(onCRT ? SeveranceFace.font(10.5) : style.uiFont(size: controlPanel ? 10 : 11, weight: controlPanel ? .semibold : .medium))
-            .tracking(onCRT ? 0.85 : (controlPanel ? 0.75 : 0))
-            .foregroundStyle(controlPanel ? style.mist : style.secondary)
-            .padding(.horizontal, controlPanel || onCRT ? 7 : 6)
-            .frame(height: controlPanel || onCRT ? 20 : 18)
-            .background(controlPanel ? style.mist.opacity(style.isDark ? 0.08 : 0.06) : .clear,
-                        in: .rect(cornerRadius: style.controlRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: style.controlRadius)
-                    .strokeBorder(controlPanel ? style.bracket.opacity(0.65) : style.border, lineWidth: 1)
-            }
-            .fixedSize()
-            .accessibilityLabel(InterfaceLanguage.text("Test build"))
-            .help("Separate test build with its own data. Your daily Foreloop is unaffected.")
-    }
-}
-
-/// The title band keeps its named button while the in-window picker owns focus.
-struct LayoutMenuButton: View {
-    @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
-    var showsKey = true
-
-    var body: some View {
-        TitleBarButton(icon: .presets, key: showsKey ? InterfaceLanguage.text("Layout") : nil, title: model.workspaceLayout.name, showsChevron: true,
-                       selected: model.showLayoutPopover, style: style) {
-            InterfaceSounds.shared.play(model.showLayoutPopover ? .dismissPicker : .layoutPicker)
-            model.showLayoutPopover.toggle()
-        }
-        .fixedSize()
-        .anchorPreference(key: LayoutAnchorKey.self, value: .bounds) { $0 }
-        .accessibilityValue(model.showLayoutPopover ? "Expanded" : "Collapsed")
-        .accessibilityLabel("Layout: \(model.workspaceLayout.name)")
-        .accessibilityHint("Shows the four layouts")
-        .help("Choose the terminal layout")
     }
 }
 
@@ -774,125 +617,6 @@ struct MenuAnchorView: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
-/// A title bar control: a Capsa glyph, a label and, for menus, a chevron, all on the same metrics.
-/// It lights on hover and stays lit while what it opens is showing. On the CRT it draws like the screen's bins: an
-/// outline on hover, a lit frame while selected, an inverted plate while pressed, and the palette's focus ring.
-struct TitleBarButton: View {
-    let icon: WorkspaceIcon
-    /// The quiet name before the value on a control panel chip, such as "Project" before the project's name.
-    var key: String? = nil
-    let title: String
-    var detail: String? = nil
-    var showsChevron = false
-    /// On a control panel chip, a status dot in the focus colour stands in for the glyph.
-    var statusDot = false
-    var selected = false
-    let style: WorkspaceStyle
-    let action: () -> Void
-
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        if style.onCRT || style.chrome == .controlPanel {
-            Button(action: action) {
-                EmptyView()
-            }
-            .buttonStyle(TitleBarButtonStyle(icon: icon, key: key, title: title, detail: detail,
-                                             showsChevron: showsChevron, statusDot: statusDot, selected: selected,
-                                             focused: focused, style: style))
-            .focused($focused)
-            .focusEffectDisabled()
-        } else {
-            Button(action: action) {
-                TitleBarItem(icon: icon, title: title, detail: detail, showsChevron: showsChevron, selected: selected,
-                             pressed: false, focused: false, style: style)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-}
-
-private struct TitleBarButtonStyle: ButtonStyle {
-    let icon: WorkspaceIcon
-    let key: String?
-    let title: String
-    let detail: String?
-    let showsChevron: Bool
-    let statusDot: Bool
-    let selected: Bool
-    let focused: Bool
-    let style: WorkspaceStyle
-
-    func makeBody(configuration: Configuration) -> some View {
-        if style.chrome == .controlPanel {
-            ControlTitlePill(icon: icon, key: key ?? (detail == nil ? nil : title), value: detail ?? title,
-                             showsChevron: showsChevron, statusDot: statusDot, selected: selected,
-                             pressed: configuration.isPressed, focused: focused, style: style)
-        } else {
-            TitleBarItem(icon: icon, title: title, detail: detail, showsChevron: showsChevron, selected: selected,
-                         pressed: configuration.isPressed, focused: focused, style: style)
-        }
-    }
-}
-
-private struct TitleBarItem: View {
-    let icon: WorkspaceIcon
-    let title: String
-    let detail: String?
-    let showsChevron: Bool
-    let selected: Bool
-    let pressed: Bool
-    let focused: Bool
-    let style: WorkspaceStyle
-
-    @State private var hovered = false
-
-    private var lit: Bool { selected || hovered }
-    /// On the CRT a press inverts the control, as the selected bin is inverted.
-    private var inverted: Bool { style.onCRT && pressed }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            CapsaGlyph(icon: icon, style: style.look.icons, size: style.onCRT ? 16 : 14)
-                .foregroundStyle(inverted ? style.accentInk : lit ? style.ink : style.secondary)
-            Text(style.onCRT ? title.uppercased() : title).lineLimit(1).truncationMode(.middle)
-                .font(style.onCRT ? SeveranceFace.font(12) : style.uiFont(size: 12, weight: .medium))
-                .tracking(style.onCRT ? 0.6 : 0)
-                .foregroundStyle(inverted ? style.accentInk : lit ? style.ink : style.ink.opacity(0.82))
-            if let detail {
-                Text(style.onCRT ? detail.uppercased() : detail).lineLimit(1)
-                    .font(style.onCRT ? SeveranceFace.font(11.5) : style.uiFont(size: 12, weight: .medium))
-                    .foregroundStyle(inverted ? style.accentInk : style.secondary)
-            }
-            if showsChevron {
-                CapsaGlyph(icon: .chevron, style: style.look.icons, size: style.onCRT ? 12 : 11)
-                    .foregroundStyle(inverted ? style.accentInk : style.secondary)
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(background, in: .rect(cornerRadius: radius))
-        .overlay {
-            if style.onCRT {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(inverted || selected ? style.ink : hovered ? style.ink.opacity(0.7) : style.border.opacity(0.65), lineWidth: 1)
-                if focused {
-                    RoundedRectangle(cornerRadius: style.ringRadius()).inset(by: -3).strokeBorder(style.focus, lineWidth: 1.5)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-    }
-
-    private var radius: CGFloat { style.controlRadius }
-
-    private var background: Color {
-        guard style.onCRT else { return lit ? style.elevated : .clear }
-        return inverted ? style.ink : selected ? style.ink.opacity(0.1) : .clear
-    }
-}
-
 private struct TerminalPlaceholder: View {
     @ObservedObject var space: SpaceRuntime
     let style: WorkspaceStyle
@@ -902,113 +626,41 @@ private struct TerminalPlaceholder: View {
     let metersError: Bool
     let start: () -> Void
 
-    @FocusState private var startFocused: Bool
+    /// The folder its first session opens in.
+    let place: String
 
     var body: some View {
-        let onCRT = style.onCRT
-        let ink = Color(hex: SeverancePalette.ink)
-        let dialog = Color(hex: SeverancePalette.dialog)
-        let line = Color(hex: SeverancePalette.line)
-        let halo = Color(hex: SeverancePalette.halo)
-
-        VStack(alignment: .leading, spacing: 0) {
-            if onCRT {
-                HStack(spacing: 8) {
-                    Text(InterfaceLanguage.text("Terminal").uppercased())
-                        .font(SeveranceFace.font(10.5))
-                        .tracking(1.0)
-                    Spacer(minLength: 8)
-                    Text(InterfaceLanguage.text("Standby").uppercased())
-                        .font(SeveranceFace.font(10.5))
-                        .tracking(0.9)
-                }
-                .foregroundStyle(dialog)
-                .padding(.horizontal, 9)
-                .frame(height: 19)
-                .background(ink)
+        VStack(spacing: style.gaps.group) {
+            SpaceMark(spaceID: space.id, size: style.glyphs.feature, iconStyle: style.look.icons)
+                .frame(width: Height.header + Gap.inside, height: Height.header + Gap.inside)
+                .background { CardFace() }
                 .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: Gap.tight) {
+                Text(verbatim: space.definition.name)
+                    .font(style.titleFont(.heading)).textCase(style.capitalKeys ? .uppercase : nil)
+                    .accessibilityAddTraits(.isHeader)
                 if space.resolution.isInstalled {
-                    if onCRT {
-                        HStack(spacing: 8) {
-                            SpaceMark(spaceID: space.id, size: 15, iconStyle: style.look.icons)
-                            Text(space.definition.name.uppercased())
-                                .font(SeveranceFace.font(15))
-                                .tracking(1.0)
-                            Spacer(minLength: 8)
-                            Text(InterfaceLanguage.text("Ready").uppercased())
-                                .font(SeveranceFace.font(10.5))
-                                .tracking(0.85)
-                                .foregroundStyle(style.secondary)
-                        }
-                        .foregroundStyle(ink)
-                        Rectangle()
-                            .fill(line.opacity(0.55))
-                            .frame(height: 1)
-                    }
-                    Button(action: start) {
-                        HStack(spacing: 9) {
-                            CapsaGlyph(icon: .terminal, style: style.look.icons, size: onCRT ? 16 : 17)
-                            Text(onCRT ? InterfaceLanguage.format("Start %@", space.definition.name).uppercased() : InterfaceLanguage.format("Start %@", space.definition.name))
-                                .tracking(onCRT ? 0.95 : 0)
-                        }
-                        .font(onCRT ? SeveranceFace.font(13.5) : style.uiFont(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .foregroundStyle(style.accentInk)
-                        .background(style.accent, in: .rect(cornerRadius: style.controlRadius))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: style.ringRadius())
-                                .strokeBorder(startFocused ? style.ink : .clear, lineWidth: 1.5)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .focused($startFocused)
-                    .focusEffectDisabled()
-                    if (space.id == "claude" || space.id == "antigravity"), metersError, metersEnabled {
-                        Text("Couldn’t start the status-line meters.")
-                            .font(style.uiFont(size: 11.5))
-                            .foregroundStyle(style.alert)
-                    }
+                    Text(verbatim: place).font(style.monoFont(.label)).foregroundStyle(style.secondary)
+                        .lineLimit(1).truncationMode(.middle)
                 } else {
-                    Label {
-                        Text(InterfaceLanguage.text("CLI not installed")).font(style.uiFont(size: 13, weight: .semibold))
-                    } icon: {
-                        CapsaGlyph(icon: .terminal, style: style.look.icons, size: 16)
-                    }
-                    Text(space.definition.installHint)
-                        .font(style.uiFont(size: 12))
-                        .foregroundStyle(style.secondary)
-                        .textSelection(.enabled)
+                    Text(InterfaceLanguage.text("CLI not installed")).font(style.uiFont(.text)).foregroundStyle(style.secondary)
                 }
             }
-            .padding(onCRT ? 16 : 14)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(onCRT ? dialog : style.consoleReadout)
-        .padding(onCRT ? 2 : 0)
-        .background(onCRT ? dialog : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: onCRT ? 1 : style.modalRadius))
-        .overlay {
-            if onCRT {
-                ZStack {
-                    Rectangle().strokeBorder(ink.opacity(0.9), lineWidth: 1.2)
-                    Rectangle().inset(by: 2).strokeBorder(line.opacity(0.5), lineWidth: 0.75)
+            if space.resolution.isInstalled {
+                WorkspaceButton(InterfaceLanguage.format("Start %@", space.definition.name), icon: .terminal, role: .primary, size: .large, fills: true, action: start)
+                if (space.id == "claude" || space.id == "antigravity"), metersError, metersEnabled {
+                    Text(InterfaceLanguage.text("Couldn’t start the status-line meters."))
+                        .font(style.uiFont(.label)).foregroundStyle(style.alert)
                 }
-                .allowsHitTesting(false)
             } else {
-                RoundedRectangle(cornerRadius: style.modalRadius)
-                    .strokeBorder(style.border, lineWidth: 1)
-                    .allowsHitTesting(false)
+                Text(space.definition.installHint)
+                    .font(style.monoFont(.label)).foregroundStyle(style.secondary)
+                    .multilineTextAlignment(.center).textSelection(.enabled)
             }
         }
-        .shadow(color: onCRT ? Color(hex: "#00060D").opacity(0.75) : .clear, radius: 18, x: 0, y: 8)
-        .shadow(color: onCRT ? halo.opacity(0.32) : .clear, radius: 8, x: 0, y: 0)
-        .padding(12)
-        .frame(minWidth: 268, maxWidth: 344)
+        .foregroundStyle(style.ink)
+        .padding(style.gaps.section)
+        .frame(minWidth: 280, maxWidth: 360)
     }
 }
 

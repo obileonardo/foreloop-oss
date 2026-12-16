@@ -17,65 +17,42 @@ struct ProjectFileBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !embedded {
-                HStack(spacing: 8) {
-                    CapsaGlyph(icon: style.layout.hasCustomIcons && git != nil ? .gitFolder : .folder,
-                               style: style.look.icons, size: 15)
-                        .foregroundStyle(style.secondary)
-                    Text(project.name).font(style.uiFont(size: 14, weight: .semibold))
-                        .lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    WorkspaceIconButton(icon: .refresh, label: "Refresh Project Files", style: style, size: 26) {
-                        Task { await reload() }
-                    }
-                    WorkspaceIconButton(icon: .close, label: "Close Project Files", style: style, size: 26,
-                                        action: model.closeProjectFiles)
-                }
-                .padding(.horizontal, 10).frame(height: 44)
-                rule
+            HStack(spacing: Gap.close) {
+                CapsaGlyph(icon: git == nil ? .folder : .gitFolder, size: style.glyphs.control).foregroundStyle(style.secondary)
+                Text(verbatim: project.name).font(embedded ? style.uiFont(.text, weight: .medium) : style.titleFont(.title))
+                    .lineLimit(1).truncationMode(.middle).accessibilityAddTraits(.isHeader).help(project.path)
+                Spacer(minLength: Gap.tight)
+                WorkspaceIconButton(icon: .refresh, label: "Refresh Project Files") { Task { await reload() } }
+                if !embedded { WorkspaceIconButton(icon: .close, label: "Close Project Files", action: model.closeProjectFiles) }
             }
-            if embedded && style.chrome == .controlPanel {
-                HStack(spacing: 8) {
-                    CapsaGlyph(icon: git == nil ? .folder : .gitFolder, style: style.look.icons, size: 15)
-                        .foregroundStyle(style.mist)
-                    Text(project.name).font(style.uiFont(size: 12.5, weight: .semibold))
-                        .lineLimit(2).truncationMode(.middle)
-                        .help(project.path)
-                    Spacer(minLength: 4)
-                    WorkspaceIconButton(icon: .refresh, label: "Refresh Project Files", style: style, size: 26) {
-                        Task { await reload() }
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                rule
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
+            .padding(.leading, style.gaps.group).padding(.trailing, Gap.close).frame(height: Height.bar)
+            rule
+            WorkspaceScroll {
+                LazyVStack(spacing: 0) {
                     ForEach(rows(in: "")) { row in fileRow(row) }
                 }
-                .padding(12)
+                .padding(.vertical, Gap.close)
             }
             if isLoading || error != nil {
-                Text(error ?? "Reading files…")
-                    .font(style.uiFont(size: 11.5)).foregroundStyle(error == nil ? style.secondary : style.alert)
-                    .padding(.horizontal, 12).padding(.bottom, 8).frame(maxWidth: .infinity, alignment: .leading)
+                SheetNote(error ?? "Reading files…", alert: error != nil)
+                    .padding(.horizontal, style.gaps.group).padding(.bottom, Gap.close).frame(maxWidth: .infinity, alignment: .leading)
             } else if folders[""]?.isEmpty == true {
                 LayoutEmptyState(category: .files, message: "No files", style: style)
             }
             rule
-            HStack(spacing: 12) {
-                Button("Quick Look") { if let selected { showPreview(selected) } }.disabled(selected?.isDirectory != false)
+            HStack(spacing: Gap.close) {
                 Spacer(minLength: 0)
-                Button("Insert Path") { if let selected { model.insertProjectFile(selected, from: project) } }
+                WorkspaceButton("Quick Look") { if let selected { showPreview(selected) } }.disabled(selected?.isDirectory != false)
+                WorkspaceButton("Insert Path", role: .primary) { if let selected { model.insertProjectFile(selected, from: project) } }
                     .disabled(selected == nil || model.activeSpace.terminalState == nil)
             }
-            .quietButton(style)
-            .padding(.leading, 16)
-            .padding(.trailing, 28)
-            .frame(height: 48)
+            .padding(.leading, style.gaps.group)
+            // The window's own grip sits in this corner.
+            .padding(.trailing, style.gaps.section)
+            .frame(height: Height.header)
         }
         .foregroundStyle(style.ink)
-        .background(style.chrome == .controlPanel ? style.drawingSurface : style.onCRT ? SeveranceDossierPalette.body : style.sidebar)
+        .background(style.sheetGround)
         .task { await reload() }
         .onChange(of: model.projectFilesRefreshRequest) { _, _ in
             if let selected, (try? ProjectFiles(project: project).entry(at: selected.relativePath)) != selected {
@@ -100,47 +77,34 @@ struct ProjectFileBrowser: View {
 
     private func fileRow(_ row: Row) -> some View {
         let file = row.entry
+        let open = expanded.contains(file.id)
         return Button { select(file) } label: {
-            HStack(spacing: 6) {
-                if file.isDirectory {
-                    let open = expanded.contains(file.id)
-                    CapsaGlyph(icon: style.layout.hasCustomIcons && !open ? .chevronRight : .chevron,
-                               style: style.look.icons, size: 10)
-                        .rotationEffect(.degrees(open || style.layout.hasCustomIcons ? 0 : -90))
-                        .foregroundStyle(style.secondary)
-                }
-                if file.isDirectory || style.layout.hasCustomIcons {
-                    CapsaGlyph(icon: icon(for: file), style: style.look.icons, size: 13)
-                        .foregroundStyle(style.secondary)
-                }
-                Text(file.name).font(style.uiFont(size: 12)).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 3)
+            HStack(spacing: Gap.close) {
+                // A file's name starts where a folder's does.
+                CapsaGlyph(icon: .chevronRight, size: style.glyphs.inline).rotationEffect(.degrees(open ? 90 : 0))
+                    .foregroundStyle(style.secondary).opacity(file.isDirectory ? 1 : 0)
+                CapsaGlyph(icon: icon(for: file), size: style.glyphs.inline).foregroundStyle(style.secondary)
+                Text(verbatim: file.name).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: Gap.hair)
                 if let code = git?.files[file.relativePath] {
-                    Text(code).font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(code.contains("U") || code.contains("D") ? style.alert : style.focus)
-                        .accessibilityLabel(code == "??" ? "Untracked" : "Git status \(code)")
+                    GitStateLabel(code: code)
                 }
             }
-            .padding(.leading, 10 + CGFloat(min(row.indent, 8)) * 10 + (file.isDirectory ? 0 : 16))
-            .padding(.trailing, 10).frame(height: 30)
-            .background(selected == file && style.chrome != .controlPanel ? style.accent.opacity(0.16) : .clear,
-                        in: .rect(cornerRadius: style.controlRadius))
-            .workstationRegister(style, selected: selected == file)
-            .modifier(PilotRowSignal(selected: selected == file, style: style))
-            .contentShape(Rectangle())
+            .padding(.leading, CGFloat(min(row.indent, 8)) * Gap.inside)
         }
-        .buttonStyle(.plain).surfaceFocusRing(style)
+        .buttonStyle(WorkspaceRowStyle(selected: selected == file))
         .accessibilityAddTraits(selected == file ? .isSelected : [])
+        .accessibilityValue(file.isDirectory ? InterfaceLanguage.text(open ? "Expanded" : "Collapsed") : "")
         .help(file.relativePath)
         .onDrag { NSItemProvider(object: file.url as NSURL) }
         .contextMenu {
-            if !file.isDirectory { Button("Quick Look") { showPreview(file) } }
-            Button("Insert Path") { model.insertProjectFile(file, from: project) }
+            if !file.isDirectory { Button(InterfaceLanguage.text("Quick Look")) { showPreview(file) } }
+            Button(InterfaceLanguage.text("Insert Path")) { model.insertProjectFile(file, from: project) }
                 .disabled(model.activeSpace.terminalState == nil)
             if !file.isDirectory {
-                Button("Include in Handoff") { include(file) }
+                Button(InterfaceLanguage.text("Include in Handoff")) { include(file) }
                 Divider()
-                Button("Move to Trash…", role: .destructive) { model.queueTrashApproval(file, project: project) }
+                Button(InterfaceLanguage.text("Move to Trash…"), role: .destructive) { model.queueTrashApproval(file, project: project) }
             }
         }
     }
@@ -198,7 +162,7 @@ struct ProjectFileBrowser: View {
         }
     }
 
-    private var rule: some View { SurfaceRule(style: style) }
+    private var rule: some View { WorkspaceRule(.frame) }
 }
 
 struct ProjectFilePreview: View {
@@ -207,21 +171,7 @@ struct ProjectFilePreview: View {
     let close: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(file.name).lineLimit(1).font(style.uiFont(size: 14, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close Quick Look", style: style, size: 27, action: close)
-            }
-            .padding(.horizontal, 16).frame(height: 44)
-            SurfaceRule(style: style)
-            ProjectQuickLook(url: file.url)
-        }
-        .foregroundStyle(style.ink)
-        .background(style.sidebar)
-        .frame(width: 740, height: 490)
-        .onExitCommand(perform: close)
+        SheetFrame(file.name, icon: .file, onClose: close) { ProjectQuickLook(url: file.url) }
     }
 }
 

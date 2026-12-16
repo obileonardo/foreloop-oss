@@ -25,6 +25,7 @@ let package = Package(
                 "ForeloopCore",
                 "ForeloopPTY",
                 .product(name: "GhosttyTerminal", package: "libghostty-spm"),
+                .product(name: "GhosttyKit", package: "libghostty-spm"),
             ],
             path: "Sources/ForeloopPilot",
             resources: [.copy("Resources/Glyphs"), .copy("Resources/Marks"), .copy("Resources/ShellHistory"),

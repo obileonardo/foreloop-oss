@@ -5,11 +5,10 @@ struct TerminalSessionBar: View {
     @ObservedObject var space: SpaceRuntime
     let projectPath: String
     let style: WorkspaceStyle
+    var showsPath = true
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var branch: String?
     @State private var branchDirectory: BranchDirectory?
-    @State private var confirmsOpen = false
 
     private struct BranchDirectory: Equatable {
         let current: String
@@ -40,83 +39,48 @@ struct TerminalSessionBar: View {
         let reading = branchDirectory == directory ? branch : nil
         header(reading: reading)
         .task(id: directory) { await readBranch(for: directory) }
-        .onChange(of: space.terminalStatus) { _, current in
-            confirmsOpen = !reduceMotion && current == .open
-        }
-        .onChange(of: reduceMotion) { _, enabled in
-            if enabled { confirmsOpen = false }
-        }
-        .task(id: confirmsOpen) {
-            guard confirmsOpen else { return }
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { confirmsOpen = false }
-        }
     }
 
     @ViewBuilder
     private func header(reading: String?) -> some View {
         switch style.layout {
         case .workstation:
-            HStack(spacing: 9) {
-                SpaceMark(spaceID: space.id, size: 21, iconStyle: style.look.icons)
-                    .foregroundStyle(style.drawingSurface)
-                    .frame(width: 46, height: 38)
-                    .background(alignment: .leading) {
-                        SessionIndexCut().fill(style.mist)
-                    }
-                    .overlay { SessionIndexCut().stroke(style.bracket.opacity(0.65), lineWidth: 1) }
+            HStack(spacing: Gap.close) {
+                SpaceMark(spaceID: space.id, size: style.glyphs.header, iconStyle: style.look.icons)
+                    .foregroundStyle(style.selectInk)
+                    .frame(width: 44, height: Height.bar)
+                    .background { SessionIndexCut().fill(style.selectFill) }
                     .accessibilityHidden(true)
-
                 Text(space.definition.name)
-                    .font(style.uiFont(size: 19, weight: .semibold))
-                    .tracking(-0.55)
+                    .font(style.titleFont(.heading))
+                    .tracking(Tracking.heading)
                     .foregroundStyle(style.ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
                     .truncationMode(.middle)
-                    .layoutPriority(0.5)
                     .help(space.definition.name)
                     .accessibilityAddTraits(.isHeader)
-                Rectangle().fill(style.bracket).frame(width: 1, height: 18)
-                    .accessibilityHidden(true)
-                Text(verbatim: displayedPath)
-                    .font(style.monoFont(size: 12, weight: .medium))
-                    .foregroundStyle(style.mist)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help([directory.current, reading].compactMap { $0 }.joined(separator: " · "))
-                    .accessibilityLabel("Working directory")
-                    .accessibilityValue(displayedPath)
-                Spacer(minLength: 4)
+                if showsPath {
+                    WorkspaceRule(.quiet, vertical: true).frame(height: Height.mark)
+                    Text(verbatim: displayedPath)
+                        .font(style.monoFont(.label))
+                        .foregroundStyle(style.secondary)
+                        .lineLimit(1)
+                        .help([directory.current, reading].compactMap { $0 }.joined(separator: " · "))
+                        .accessibilityLabel(InterfaceLanguage.text("Path"))
+                        .accessibilityValue(displayedPath)
+                }
                 if let tab = space.activeTab, tab.layout.paneIDs.count > 1 {
                     PaneDiagram(tab: tab, style: style)
-                        .frame(width: 26, height: 16)
-                        .help("Focused pane")
+                        .frame(width: 26, height: Height.mark)
+                        .help(InterfaceLanguage.text("Focused pane"))
                         .accessibilityHidden(true)
                 }
-                HStack(spacing: 6) {
-                    Rectangle().fill(confirmsOpen ? style.focus : style.drawingStamp)
-                        .frame(width: 5, height: 5)
-                    Text(InterfaceLanguage.text(space.terminalStatus.label))
-                        .textCase(.uppercase)
-                        .font(style.monoFont(size: 11, weight: .semibold))
-                        .foregroundStyle(style.mist)
-                }
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Status")
-                .accessibilityValue(space.terminalStatus.label)
             }
-            .padding(.leading, 1)
-            .padding(.trailing, 14)
-            .frame(height: 40)
-            .background(style.panelFill)
         case .severance, .silo, .roadster:
             // Severance: the centred coordinates line under the screen's bins, path then branch. Silo and Roadster
             // draw their own sessions (`SiloSession.swift`, `PilotBands.swift`) and never show this bar.
             // The screen sets the font and ink; the Space name and status sit in its framed header.
-            HStack(spacing: 14) {
+            HStack(spacing: style.gaps.group) {
                 Text(displayedPath)
                     .truncationMode(.middle)
                     .help(directory.current)
@@ -174,7 +138,7 @@ private struct PaneDiagram: View {
                 if identifier == tab.selectedPaneID {
                     context.fill(plate, with: .color(style.mist))
                 } else {
-                    context.stroke(plate, with: .color(style.bracket), lineWidth: 1)
+                    context.stroke(plate, with: .color(style.bracket), lineWidth: LineWeight.rule)
                 }
             }
         }

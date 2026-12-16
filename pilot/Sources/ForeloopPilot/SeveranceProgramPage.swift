@@ -103,7 +103,7 @@ private struct SeveranceRasterSweep: View {
                 .offset(y: -height + progress * (geometry.size.height + height))
         }
         .clipped()
-        .onAppear { withAnimation(.linear(duration: 0.34)) { progress = 1 } }
+        .onAppear { withAnimation(WorkspaceMotion.move(MotionStep.piece)) { progress = 1 } }
     }
 }
 
@@ -112,14 +112,6 @@ struct SeveranceProgramRaster: View {
     let strength: CGFloat
 
     var body: some View {
-        Canvas { context, size in
-            var rows = Path()
-            for y in stride(from: CGFloat.zero, to: size.height, by: 3) {
-                rows.addRect(CGRect(x: 0, y: y, width: size.width, height: 0.5))
-            }
-            context.fill(rows, with: .color(.black.opacity(0.09 * strength)))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        ScanLines(pitch: 3, opacity: 0.09 * strength)
     }
 }

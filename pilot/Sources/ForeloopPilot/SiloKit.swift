@@ -70,27 +70,6 @@ extension EnvironmentValues {
     }
 }
 
-/// Convenience default Relic palette accessor for specimens and defaults.
-enum SiloInk {
-    static func colors(for theme: SiloTheme) -> SiloColors { SiloColors(theme) }
-    static var ground: Color { Color(hex: SiloPalette.ground) }
-    static var panel: Color { Color(hex: SiloPalette.panel) }
-    static var bandFill: Color { Color(hex: SiloPalette.bandFill) }
-    static var bandInactive: Color { Color(hex: SiloPalette.bandInactive) }
-    static var halo: Color { Color(hex: SiloPalette.halo) }
-    static var ink: Color { Color(hex: SiloPalette.ink) }
-    static var dim: Color { Color(hex: SiloPalette.dim) }
-    static var rule: Color { Color(hex: SiloPalette.rule) }
-    static var plate: Color { Color(hex: SiloPalette.plate) }
-    static var plate2: Color { Color(hex: SiloPalette.plate2) }
-    static var plateHover: Color { Color(hex: SiloPalette.plateHover) }
-    static var select: Color { Color(hex: SiloPalette.select) }
-    static var selectFill: Color { Color(hex: SiloPalette.selectFill) }
-    static var wait: Color { Color(hex: SiloPalette.wait) }
-    static var focus: Color { Color(hex: SiloPalette.focus) }
-    static var alert: Color { Color(hex: SiloPalette.alert) }
-}
-
 /// The glowing CRT glass behind the One Silo screen (D-058): inset with subtle CRT corners inside the dark console
 /// housing, carrying radial phosphor depth and faint scanlines behind chrome and terminal text.
 struct SiloCRTGlass: View {
@@ -114,19 +93,12 @@ struct SiloCRTGlass: View {
                 )
             }
             if contrast != .increased && !reduceTransparency {
-                Canvas { context, size in
-                    var y: CGFloat = 0
-                    while y < size.height {
-                        context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 0.5)),
-                                     with: .color(.black.opacity(0.085)))
-                        y += 2.5
-                    }
-                }
+                ScanLines(pitch: 2.5, opacity: Light.faint)
             }
         }
         .clipShape(shape)
         .overlay {
-            shape.strokeBorder(colors.rule.opacity(contrast == .increased ? 0.85 : 0.34), lineWidth: 1)
+            shape.strokeBorder(colors.rule.opacity(contrast == .increased ? Light.full : Light.mid), lineWidth: LineWeight.rule)
         }
         .accessibilityHidden(true)
     }
@@ -138,6 +110,8 @@ struct SiloCRTGlass: View {
 struct SiloGlassOverlay: View {
     var theme: SiloTheme = .relicRegister
     var cornerRadius: CGFloat = 16
+    /// How far in from the edge the blurred recess reaches.
+    private var rim: CGFloat { cornerRadius + 24 }
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -150,7 +124,7 @@ struct SiloGlassOverlay: View {
                     gradient: Gradient(stops: [
                         .init(color: .clear, location: 0.0),
                         .init(color: .clear, location: 0.66),
-                        .init(color: .black.opacity(0.28), location: 1.0),
+                        .init(color: .black.opacity(Light.low), location: 1.0),
                     ]),
                     center: .center,
                     startRadiusFraction: 0,
@@ -159,18 +133,20 @@ struct SiloGlassOverlay: View {
             }
             if !reduceTransparency && contrast != .increased {
                 EllipticalGradient(
-                    colors: [colors.ink.opacity(0.03), .clear],
+                    colors: [colors.ink.opacity(Light.trace), .clear],
                     center: UnitPoint(x: 0.24, y: 0.06),
                     startRadiusFraction: 0,
                     endRadiusFraction: 0.42
                 )
             }
             // Soft dark inner recess where the curved CRT glass meets the dark console housing.
-            shape.stroke(.black.opacity(0.55), lineWidth: 10).blur(radius: 6)
-            shape.strokeBorder(colors.rule.opacity(contrast == .increased ? 0.85 : 0.26), lineWidth: 1)
+            EdgeCanvas(depth: { _ in EdgeInsets(top: rim, leading: rim, bottom: rim, trailing: rim) }) { context, size in
+                context.addFilter(.blur(radius: 6))
+                context.stroke(shape.path(in: CGRect(origin: .zero, size: size)), with: .color(.black.opacity(Light.half)), lineWidth: LineWeight.heavy)
+            }
+            shape.strokeBorder(colors.rule.opacity(contrast == .increased ? Light.full : Light.low), lineWidth: LineWeight.rule)
         }
         .clipShape(shape)
-        .drawingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -197,7 +173,7 @@ struct SiloHeaderBandFill: View {
             .overlay {
                 if contrast != .increased {
                     LinearGradient(
-                        colors: [colors.rule.opacity(active ? 0.18 : 0.06), .clear],
+                        colors: [colors.rule.opacity(active ? Light.soft : Light.faint), .clear],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -205,12 +181,12 @@ struct SiloHeaderBandFill: View {
             }
             .overlay(alignment: .top) {
                 Rectangle()
-                    .fill(active ? colors.rule.opacity(0.75) : colors.rule.opacity(0.32))
+                    .fill(active ? colors.rule.opacity(Light.strong) : colors.rule.opacity(Light.mid))
                     .frame(height: 1)
             }
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(active ? colors.rule.opacity(0.85) : colors.rule.opacity(0.42))
+                    .fill(active ? colors.rule.opacity(Light.full) : colors.rule.opacity(Light.mid))
                     .frame(height: 1)
             }
             .allowsHitTesting(false)
@@ -248,38 +224,59 @@ struct SiloPlateFill: View {
                 if contrast != .increased { SiloGrain(dark: colors.ground, light: colors.ink) }
             }
             .overlay(alignment: .bottom) {
-                Rectangle().fill(colors.ground.opacity(0.22)).frame(height: 1)
+                Rectangle().fill(colors.ground.opacity(Light.low)).frame(height: 1)
             }
-            .shadow(color: contrast == .increased ? .clear : colors.halo.opacity(0.24), radius: 4, y: 1)
+            .shadow(color: contrast == .increased ? .clear : colors.halo.opacity(Light.low), radius: 4, y: 1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
 
-/// Fine, fixed film grain: the same specks every time, so nothing shimmers when a plate redraws.
+/// Fine, fixed film grain: the same specks every time, so nothing shimmers when a plate redraws. It is drawn once per
+/// pair of colours and tiled, so a plate the size of the window costs no more than a key.
 struct SiloGrain: View {
     let dark: Color
     let light: Color
 
     var body: some View {
-        Canvas { context, size in
-            var seed: UInt32 = 0x5EED_1234
-            func next() -> CGFloat {
-                seed = seed &* 1_664_525 &+ 1_013_904_223
-                return CGFloat(seed >> 8) / CGFloat(1 << 24)
-            }
-            let count = Int(size.width * size.height / 9)
-            var darkSpecks = Path()
-            var lightSpecks = Path()
-            for index in 0..<count {
-                let speck = CGRect(x: next() * size.width, y: next() * size.height, width: 0.75, height: 0.75)
-                if index.isMultiple(of: 3) { lightSpecks.addRect(speck) } else { darkSpecks.addRect(speck) }
-            }
-            context.fill(darkSpecks, with: .color(dark.opacity(0.10)))
-            context.fill(lightSpecks, with: .color(light.opacity(0.12)))
+        if let tile = Self.tile(dark: dark, light: light) {
+            Image(decorative: tile, scale: 2)
+                .resizable(resizingMode: .tile)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+
+    private struct Pair: Hashable { let dark: Color, light: Color }
+    @MainActor private static var tiles: [Pair: CGImage] = [:]
+    /// Wide enough that the repeat can't be picked out at this strength.
+    private static let side: CGFloat = 160
+
+    @MainActor private static func tile(dark: Color, light: Color) -> CGImage? {
+        let pair = Pair(dark: dark, light: light)
+        if let tile = tiles[pair] { return tile }
+        let pixels = Int(side * 2)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: 2, y: 2)
+        var seed: UInt32 = 0x5EED_1234
+        func next() -> CGFloat {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return CGFloat(seed >> 8) / CGFloat(1 << 24)
+        }
+        var specks: (dark: [CGRect], light: [CGRect]) = ([], [])
+        for index in 0..<Int(side * side / 9) {
+            let speck = CGRect(x: next() * (side - 0.75), y: next() * (side - 0.75), width: 0.75, height: 0.75)
+            if index.isMultiple(of: 3) { specks.light.append(speck) } else { specks.dark.append(speck) }
+        }
+        context.setFillColor(NSColor(dark.opacity(Light.faint)).cgColor)
+        context.fill(specks.dark)
+        context.setFillColor(NSColor(light.opacity(Light.soft)).cgColor)
+        context.fill(specks.light)
+        let tile = context.makeImage()
+        tiles[pair] = tile
+        return tile
     }
 }
 
@@ -298,7 +295,7 @@ struct SiloHatch: View {
                 lines.addLine(to: CGPoint(x: x + size.height, y: 0))
                 x += pitch
             }
-            context.stroke(lines, with: .color(colors.rule.opacity(opacity)), lineWidth: 0.6)
+            context.stroke(lines, with: .color(colors.rule.opacity(opacity)), lineWidth: LineWeight.rule)
         }
         .clipped()
         .allowsHitTesting(false)
@@ -340,6 +337,19 @@ enum SiloType {
     }
 }
 
+/// The same faces at the scale's steps. Silo speaks two: Silom's squared capitals for names and titles, and SF Mono
+/// for everything a person reads.
+extension SiloType {
+    private static func size(_ step: DesignScale.TypeStep) -> CGFloat { DesignScale.silo.size(step) }
+    static func display(_ step: DesignScale.TypeStep, _ weight: Font.Weight = .bold) -> Font { name(step) }
+    static func name(_ step: DesignScale.TypeStep, theme: SiloTheme = .relicRegister) -> Font { name(size(step), theme: theme) }
+    static func label(_ step: DesignScale.TypeStep, _ weight: Font.Weight = .semibold) -> Font { mono(step, weight) }
+    static func clock(_ step: DesignScale.TypeStep, _ weight: Font.Weight = .bold) -> Font { mono(step, weight) }
+    static func mono(_ step: DesignScale.TypeStep, _ weight: Font.Weight = .medium) -> Font {
+        .system(size: size(step), weight: weight, design: .monospaced).monospacedDigit()
+    }
+}
+
 /// Words in Silo's capitals, read by VoiceOver as written.
 struct SiloCaps: View {
     let text: String
@@ -358,19 +368,6 @@ struct SiloCaps: View {
             .tracking(tracking)
             .lineLimit(1)
             .accessibilityLabel(text)
-    }
-}
-
-/// The PACT panes' header mark before a name: `+/--`.
-struct SiloPaneMark: View {
-    var color: Color? = nil
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        Text(verbatim: "+/--")
-            .font(SiloType.mono(10.5, .semibold))
-            .foregroundStyle(color ?? colors.dim)
-            .accessibilityHidden(true)
     }
 }
 
@@ -418,7 +415,7 @@ extension View {
             if shown {
                 ZStack {
                     Rectangle().inset(by: 0.625).stroke(color, style: form.stroke(1.25))
-                    Rectangle().inset(by: 3.5).stroke(color.opacity(0.85), style: form.stroke(1))
+                    Rectangle().inset(by: 3.5).stroke(color.opacity(Light.full), style: form.stroke(1))
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -445,13 +442,13 @@ private struct SiloDoubleOutlineModifier: ViewModifier {
         content
             .background {
                 if filled {
-                    colors.panel.opacity(0.84).accessibilityHidden(true)
+                    colors.panel.opacity(Light.full).accessibilityHidden(true)
                 }
             }
             .overlay {
                 ZStack {
-                    Rectangle().strokeBorder(ruleColor, lineWidth: 1.25)
-                    Rectangle().strokeBorder(ruleColor.opacity(0.45), lineWidth: 0.75).padding(3.5)
+                    Rectangle().strokeBorder(ruleColor, lineWidth: LineWeight.rule)
+                    Rectangle().strokeBorder(ruleColor.opacity(Light.mid), lineWidth: LineWeight.rule).padding(Gap.tight)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -470,46 +467,13 @@ private struct SiloFocusRingOverlayModifier: ViewModifier {
         content.overlay {
             if shown {
                 ZStack {
-                    Rectangle().inset(by: -outset).strokeBorder(colors.focus, lineWidth: 1.5)
-                    Rectangle().inset(by: -outset + 1.5).strokeBorder(colors.ground, lineWidth: 1)
+                    Rectangle().inset(by: -outset).strokeBorder(colors.focus, lineWidth: LineWeight.strong)
+                    Rectangle().inset(by: -outset + LineWeight.strong).strokeBorder(colors.ground, lineWidth: LineWeight.rule)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
         }
-    }
-}
-
-/// A crisp horizontal double rule: the PACT header's and the terminal's foot.
-struct SiloDoubleRule: View {
-    var color: Color? = nil
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        let c = color ?? colors.rule
-        VStack(spacing: 2) {
-            Rectangle().fill(c).frame(height: 1)
-            Rectangle().fill(c.opacity(0.45)).frame(height: 0.75)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// The Relic Database's fine dotted telemetry matrix strip, run subtly below the title bar plates.
-struct SiloTelemetryRule: View {
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        Canvas { context, size in
-            var x: CGFloat = 0
-            while x < size.width {
-                context.fill(Path(CGRect(x: x, y: 0, width: 2, height: 1)), with: .color(colors.rule.opacity(0.38)))
-                context.fill(Path(CGRect(x: x + 2, y: 2, width: 2, height: 1)), with: .color(colors.rule.opacity(0.22)))
-                x += 5
-            }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)
     }
 }
 
@@ -523,7 +487,7 @@ struct SiloDiamondRail: View {
     @Environment(\.siloColors) private var colors
 
     var body: some View {
-        let dotColor = color ?? colors.rule.opacity(0.75)
+        let dotColor = color ?? colors.rule.opacity(Light.strong)
         let accent = brightColor ?? colors.ink
         Canvas { context, size in
             let cx = size.width / 2
@@ -537,14 +501,14 @@ struct SiloDiamondRail: View {
                 topArrow.addLine(to: CGPoint(x: cx + 3, y: 6.5))
                 topArrow.addLine(to: CGPoint(x: cx - 3, y: 6.5))
                 topArrow.closeSubpath()
-                context.fill(topArrow, with: .color(accent.opacity(0.85)))
+                context.fill(topArrow, with: .color(accent.opacity(Light.full)))
 
                 var botArrow = Path()
                 botArrow.move(to: CGPoint(x: cx, y: size.height - 2))
                 botArrow.addLine(to: CGPoint(x: cx + 3, y: size.height - 6.5))
                 botArrow.addLine(to: CGPoint(x: cx - 3, y: size.height - 6.5))
                 botArrow.closeSubpath()
-                context.fill(botArrow, with: .color(accent.opacity(0.85)))
+                context.fill(botArrow, with: .color(accent.opacity(Light.full)))
             }
 
             let half = min(3, size.width / 2 - 1)
@@ -576,12 +540,11 @@ struct SiloDiamondRail: View {
 /// bottom of the well and its cells the Look's padding in from the top.
 struct SiloRowGutter: View {
     let terminal: TerminalViewState?
-    let digits: Int
     let padding: CGFloat
 
     var body: some View {
         if let terminal {
-            SiloRowGutterObserved(terminal: terminal, digits: digits, padding: padding)
+            SiloRowGutterObserved(terminal: terminal, padding: padding)
         } else {
             Color.clear.accessibilityHidden(true)
         }
@@ -590,7 +553,6 @@ struct SiloRowGutter: View {
 
 private struct SiloRowGutterObserved: View {
     @ObservedObject var terminal: TerminalViewState
-    let digits: Int
     let padding: CGFloat
     @Environment(\.displayScale) private var scale
     @Environment(\.siloColors) private var colors
@@ -605,74 +567,9 @@ private struct SiloRowGutterObserved: View {
             for row in stride(from: 5, through: Int(metrics.rows), by: 5) {
                 let y = originY + (CGFloat(row) - 0.5) * cellHeight
                 guard y > 4, y < size.height - 4 else { continue }
-                let number = String(repeating: "0", count: max(0, digits - String(row).count)) + String(row)
-                let label = Text(verbatim: number).font(SiloType.mono(9, .medium)).foregroundStyle(colors.dim)
-                context.draw(label, at: CGPoint(x: size.width - 4, y: y), anchor: .trailing)
+                let label = Text(verbatim: "\(row)").font(SiloType.mono(.label, .medium)).foregroundStyle(colors.dim)
+                context.draw(label, at: CGPoint(x: size.width - Gap.tight, y: y), anchor: .trailing)
             }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Authentic outlined hard-drive platter emblem from `06-silo-sims-6` and `08-silo-drive-3a`:
-/// square drive casing with 4 corner mounting screws, a platter with two opposite quadrants filled, a central hub and
-/// a slot at the foot. Square corners (D-036) where the show rounds them.
-struct SiloDrivePlatterEmblem: View {
-    var color: Color? = nil
-    var accent: Color? = nil
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        let stroke = color ?? colors.ink
-        let fillAccent = accent ?? colors.plate
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
-            context.stroke(Path(rect), with: .color(stroke), lineWidth: 1.25)
-
-            // 4 corner mounting screws
-            let inset: CGFloat = 4.5
-            let dotSize: CGFloat = 2.0
-            for pt in [
-                CGPoint(x: rect.minX + inset, y: rect.minY + inset),
-                CGPoint(x: rect.maxX - inset, y: rect.minY + inset),
-                CGPoint(x: rect.minX + inset, y: rect.maxY - inset),
-                CGPoint(x: rect.maxX - inset, y: rect.maxY - inset),
-            ] {
-                context.fill(Path(CGRect(x: pt.x - dotSize / 2, y: pt.y - dotSize / 2, width: dotSize, height: dotSize)),
-                             with: .color(stroke.opacity(0.85)))
-            }
-
-            // Platter disk (upper-centred circle)
-            let platterRadius = min(rect.width, rect.height) * 0.34
-            let center = CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.44)
-            let platterRect = CGRect(x: center.x - platterRadius, y: center.y - platterRadius,
-                                     width: platterRadius * 2, height: platterRadius * 2)
-            context.fill(Path(ellipseIn: platterRect), with: .color(fillAccent.opacity(0.22)))
-            context.stroke(Path(ellipseIn: platterRect), with: .color(stroke), lineWidth: 1.2)
-
-            // Spindle hub
-            let hubRadius = platterRadius * 0.34
-            let hubRect = CGRect(x: center.x - hubRadius, y: center.y - hubRadius,
-                                 width: hubRadius * 2, height: hubRadius * 2)
-            context.fill(Path(ellipseIn: hubRect), with: .color(colors.ground))
-            context.stroke(Path(ellipseIn: hubRect), with: .color(stroke), lineWidth: 1.1)
-
-            // Two opposite platter quadrants filled, as the PACT disk emblem draws them (sims-6)
-            for startDegrees in [-90.0, 90.0] {
-                var wedge = Path()
-                wedge.move(to: center)
-                wedge.addArc(center: center, radius: platterRadius - 1.6, startAngle: .degrees(startDegrees),
-                             endAngle: .degrees(startDegrees + 90), clockwise: false)
-                wedge.closeSubpath()
-                context.fill(wedge, with: .color(stroke.opacity(0.85)))
-            }
-            context.fill(Path(ellipseIn: hubRect.insetBy(dx: -1, dy: -1)), with: .color(colors.ground))
-            context.stroke(Path(ellipseIn: hubRect), with: .color(stroke), lineWidth: 1.1)
-
-            // Bottom base notch
-            let slotWidth = rect.width * 0.24
-            let slotRect = CGRect(x: rect.midX - slotWidth / 2, y: rect.maxY - 6, width: slotWidth, height: 3)
-            context.stroke(Path(slotRect), with: .color(stroke.opacity(0.7)), lineWidth: 0.9)
         }
         .accessibilityHidden(true)
     }
@@ -693,34 +590,10 @@ struct SiloCornerTicks: View {
             path.move(to: CGPoint(x: w - l, y: 0)); path.addLine(to: CGPoint(x: w, y: 0)); path.addLine(to: CGPoint(x: w, y: l))
             path.move(to: CGPoint(x: 0, y: h - l)); path.addLine(to: CGPoint(x: 0, y: h)); path.addLine(to: CGPoint(x: l, y: h))
             path.move(to: CGPoint(x: w - l, y: h)); path.addLine(to: CGPoint(x: w, y: h)); path.addLine(to: CGPoint(x: w, y: h - l))
-            context.stroke(path, with: .color(color), lineWidth: 1)
+            context.stroke(path, with: .color(color), lineWidth: LineWeight.rule)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// A pane header in the PACT style: `+/-- NAME` with a dim count on the right, over a double rule.
-struct SiloPaneHeader<Trailing: View>: View {
-    let title: String
-    @ViewBuilder var trailing: Trailing
-    @Environment(\.siloColors) private var colors
-
-    var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 7) {
-                SiloPaneMark()
-                SiloCaps(title, font: SiloType.mono(10.5, .semibold), tracking: 1.1)
-                    .foregroundStyle(colors.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 6)
-                trailing
-                    .font(SiloType.mono(10, .medium))
-                    .foregroundStyle(colors.dim)
-            }
-            .frame(height: 18)
-            SiloDoubleRule()
-        }
     }
 }
 
@@ -759,6 +632,7 @@ struct SiloPopoverHost: View {
     let theme: SiloTheme
     let topInset: CGFloat
     var anchorX: CGFloat? = nil
+    @Environment(\.workspaceStyle) private var style
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedLayout: WorkspaceLayout?
     @State private var hoveredLayout: WorkspaceLayout?
@@ -776,26 +650,26 @@ struct SiloPopoverHost: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     popoverHeader(colors: colors)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.tight) {
                         ForEach(WorkspaceLayout.allCases) { layout in
                             layoutRow(layout, colors: colors)
                         }
                     }
-                    .padding(8)
+                    .padding(Gap.close)
                 }
                 .frame(width: width)
                 .background {
                     Rectangle()
                         .fill(colors.ground)
-                        .shadow(color: contrast == .increased ? .clear : colors.halo.opacity(0.18), radius: 12)
-                        .shadow(color: .black.opacity(0.62), radius: 18, y: 10)
+                        .castShadow(.menu, style)
                 }
                 .siloDoubleOutline(colors.rule, theme: theme)
+                .arrives(.menu(.topLeading))
                 .background {
                     PickerBackdrop(placement: .behindLayoutList, dismiss: dismiss)
                         .accessibilityHidden(true)
                 }
-                .padding(.top, topInset + 4)
+                .padding(.top, topInset + Gap.tight)
                 .padding(.leading, leading)
                 .environment(\.siloTheme, theme)
                 .onAppear { focusedLayout = model.workspaceLayout }
@@ -814,7 +688,7 @@ struct SiloPopoverHost: View {
                 }
                 .onExitCommand(perform: dismiss)
                 .background {
-                    Button("Close Layout Menu", action: dismiss)
+                    Button(InterfaceLanguage.text("Close Layout Menu"), action: dismiss)
                         .keyboardShortcut(.cancelAction)
                         .opacity(0)
                         .frame(width: 0, height: 0)
@@ -822,7 +696,7 @@ struct SiloPopoverHost: View {
                         .accessibilityHidden(true)
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Layout picker")
+                .accessibilityLabel(InterfaceLanguage.text("Layout picker"))
                 .accessibilityAddTraits(.isModal)
             }
         }
@@ -840,21 +714,21 @@ struct SiloPopoverHost: View {
     }
 
     private func popoverHeader(colors: SiloColors) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             Text(verbatim: "+/--")
-                .font(SiloType.mono(10, .bold))
+                .font(SiloType.mono(.label, .bold))
                 .foregroundStyle(colors.dim)
                 .accessibilityHidden(true)
             Text(verbatim: InterfaceLanguage.text("Layout").uppercased())
-                .font(SiloType.label(10, .bold))
-                .tracking(1.5)
+                .font(SiloType.label(.label, .bold))
+                .tracking(Tracking.wide)
                 .foregroundStyle(colors.ink)
-            Spacer(minLength: 4)
+            Spacer(minLength: Gap.tight)
             Text(verbatim: "ESC")
-                .font(SiloType.mono(9.5, .semibold))
+                .font(SiloType.mono(.label, .semibold))
                 .foregroundStyle(colors.dim)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Gap.inside)
         .frame(height: 31)
         .background { SiloHeaderBandFill(theme: theme) }
     }
@@ -862,64 +736,64 @@ struct SiloPopoverHost: View {
     private func layoutRow(_ layout: WorkspaceLayout, colors: SiloColors) -> some View {
         let selected = model.workspaceLayout == layout
         let face = SiloFaceStyle(hovered: hoveredLayout == layout, focused: focusedLayout == layout) { hovered, pressed, focused in
-            HStack(spacing: 10) {
+            HStack(spacing: Gap.inside) {
                 ZStack {
                     Rectangle()
                         .fill(selected ? colors.bandFill : colors.panel)
                         .frame(width: 26, height: 26)
-                        .siloOutline(selected ? colors.rule.opacity(0.85) : colors.rule.opacity(0.38), width: 1)
+                        .siloOutline(selected ? colors.rule.opacity(Light.full) : colors.rule.opacity(Light.mid), width: 1)
                     ThemeLogoMark(
                         layout: layout,
                         color: selected ? colors.ink : hovered ? colors.ink : colors.dim,
-                        secondary: colors.rule.opacity(0.75),
+                        secondary: colors.rule.opacity(Light.strong),
                         size: 16
                     )
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Gap.hair) {
                     Text(verbatim: layout.name.uppercased())
-                        .font(SiloType.mono(11, selected ? .bold : .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(selected || hovered ? colors.ink : colors.ink.opacity(0.86))
+                        .font(SiloType.mono(.label, selected ? .bold : .semibold))
+                        .tracking(Tracking.caps)
+                        .foregroundStyle(selected || hovered ? colors.ink : colors.ink.opacity(Light.full))
                     Text(verbatim: layoutCaption(layout))
-                        .font(SiloType.mono(9.5, .regular))
+                        .font(SiloType.mono(.label, .regular))
                         .foregroundStyle(colors.dim)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: Gap.close)
                 if selected {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Gap.tight) {
                         Rectangle()
                             .fill(colors.ink)
                             .frame(width: 4, height: 4)
                             .accessibilityHidden(true)
                         Text(verbatim: InterfaceLanguage.text("Active").uppercased())
-                            .font(SiloType.mono(8.5, .semibold))
-                            .tracking(0.8)
+                            .font(SiloType.mono(.label, .semibold))
+                            .tracking(Tracking.caps)
                     }
                     .foregroundStyle(colors.ink)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, Gap.close)
                     .frame(height: 18)
                     .background(colors.bandFill)
-                    .siloOutline(colors.rule.opacity(0.8), width: 1)
+                    .siloOutline(colors.rule.opacity(Light.full), width: 1)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 9)
+            .padding(.horizontal, Gap.close)
+            .padding(.vertical, Gap.close)
             .background(
                 pressed ? colors.bandFill
                     : selected ? colors.selectFill
-                    : hovered ? colors.panel.opacity(0.85) : colors.ground
+                    : hovered ? colors.panel.opacity(Light.full) : colors.ground
             )
             .overlay(alignment: .leading) {
                 if selected {
                     Rectangle()
-                        .fill(colors.ink.opacity(0.85))
+                        .fill(colors.ink.opacity(Light.full))
                         .frame(width: 2)
                         .accessibilityHidden(true)
                 }
             }
             .siloOutline(
-                selected ? colors.rule.opacity(0.85) : hovered ? colors.rule.opacity(0.65) : colors.rule.opacity(0.28),
+                selected ? colors.rule.opacity(Light.full) : hovered ? colors.rule.opacity(Light.strong) : colors.rule.opacity(Light.low),
                 width: 1
             )
             .siloFocusRing(focused, outset: 2, theme: theme)
@@ -935,7 +809,7 @@ struct SiloPopoverHost: View {
                 if over { hoveredLayout = layout }
                 else if hoveredLayout == layout { hoveredLayout = nil }
             }
-            .accessibilityLabel("Layout: \(layout.name)")
+            .accessibilityLabel(InterfaceLanguage.text("Layout") + ": " + layout.name)
             .accessibilityIdentifier("layout.option." + layout.rawValue)
             .accessibilityValue(InterfaceLanguage.text(selected ? "Active" : "Select"))
             .accessibilityAddTraits(selected ? [.isSelected] : [])

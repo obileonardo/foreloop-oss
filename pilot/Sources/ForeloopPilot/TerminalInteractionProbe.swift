@@ -1937,7 +1937,7 @@ struct TerminalInteractionProbe {
             throw Failure("The MCP fixture has no sheet or Claude adapter")
         }
         try await pressVisible("Directory", in: sheet)
-        try await waitForVisible(["Partly disabled", "design-docs", "Details"], in: sheet)
+        try await waitForVisible(["Partly disabled", "design-docs", "All servers"], in: sheet)
         try capture(sheet)
         try await pressVisible("design-docs", in: sheet)
         let fixture = home.appendingPathComponent("offline-provider")
@@ -2175,8 +2175,8 @@ struct TerminalInteractionProbe {
               let project = model.projects.entry(at: folder.resolvingSymlinksInPath().path),
               let store = model.channelStore,
               let workspace = NSApp.mainMenu?.item(withTitle: "Workspace")?.submenu,
-              let item = workspace.items.firstIndex(where: { $0.title == "Project Channels…" }) else {
-            throw Failure("Project Channels controls unavailable")
+              let item = workspace.items.firstIndex(where: { $0.title == "Channels…" }) else {
+            throw Failure("Channels controls unavailable")
         }
         var draft = AgentProfile()
         draft.name = "Reviewer-" + String(UUID().uuidString.prefix(4))
@@ -2637,7 +2637,7 @@ struct TerminalInteractionProbe {
         }
         model.inspectProject(.channels, for: project)
         try await wait(for: "Channels did not reopen for the edit history check") { model.workspaceSheet == .channels && window.openModal == nil }
-        try await captureChannelPage("Run History", showing: ["Edit applied", "Edit not applied"], capture: capture.history)
+        try await captureChannelPage("Runs", showing: ["Edit applied", "Edit not applied"], capture: capture.history)
 
         let scoped = firstFinal + "Scoped change.\n"
         func selectedEdit(_ policy: ChannelPolicy, replacement: String) async throws -> WorkspaceApproval {
@@ -2771,7 +2771,7 @@ struct TerminalInteractionProbe {
                     "Run history did not retain the previous result and token counts after a retry")
         model.inspectProject(.channels, for: project)
         try await wait(for: "Channels did not reopen for the run history check") { model.workspaceSheet == .channels && window.openModal == nil }
-        try await captureChannelPage("Run History", showing: ["Failed", "Completed", "12 of the input tokens cached"], capture: capture.history)
+        try await captureChannelPage("Runs", showing: ["Failed", "Completed", "12 of the input tokens cached"], capture: capture.history)
         model.workspaceSheet = nil
         try "The managed Channel retained the earlier completed result and cached input reading after a failed retry. The native Run History was captured with both attempts. All requests used a local fixture.\n"
             .write(to: directory.appendingPathComponent("channel-run-history-report.txt"), atomically: true, encoding: .utf8)

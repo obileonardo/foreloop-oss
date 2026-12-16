@@ -4,7 +4,6 @@ import SwiftUI
 struct DailyUsageView: View {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
-    @Environment(\.severanceProgramSize) private var programSize
     private enum Grouping: String, CaseIterable, Identifiable {
         case platform = "Platform"
         case project = "Project"
@@ -18,58 +17,63 @@ struct DailyUsageView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Usage History", style: style, icon: .activity)
-                Spacer()
-                DatePicker("Day", selection: $day, in: ...Date.now, displayedComponents: .date)
-                WorkspaceIconButton(icon: .close, label: "Close Usage History", style: style, size: 27) {
-                    model.workspaceSheet = nil
-                }
-            }
-            .padding(16)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let error { Text(error).foregroundStyle(style.alert) }
-                    else if let history {
-                        Text("Managed runs").font(style.uiFont(size: 14, weight: .semibold))
-                        if history.agents.isEmpty { Text("No managed usage records for this day.").foregroundStyle(style.secondary) }
-                        if !history.agents.isEmpty {
+        SheetFrame("Usage History", icon: .activity, width: \.sheet, height: SheetHeight.medium, onClose: { model.closeSheet() }) {
+            DayStepper(day: $day)
+        } content: {
+            if let error {
+                SheetNote(error, alert: true).padding(style.gaps.group)
+            } else if let history {
+                SheetPage {
+                    SheetSection("Managed runs") {
+                        if history.agents.isEmpty {
+                            SheetNote("No managed usage records for this day.")
+                        } else {
                             WorkspaceSegmentedPicker(label: "Group usage by", selection: $grouping,
-                                                     options: Grouping.allCases.map { .init(value: $0, title: $0.rawValue) },
-                                                     style: style, fitsOptionLabels: true)
+                                                     options: Grouping.allCases.map { .init(value: $0, title: InterfaceLanguage.text($0.rawValue)) })
+                                .fixedSize()
                             let groups = Dictionary(grouping: history.agents, by: groupKey)
-                            ForEach(groups.keys.sorted { groupName($0).localizedStandardCompare(groupName($1)) == .orderedAscending }, id: \.self) { key in
-                                if let records = groups[key] {
-                                    totals(for: records, name: groupName(key))
+                            VStack(spacing: 0) {
+                                ForEach(groups.keys.sorted { groupName($0).localizedStandardCompare(groupName($1)) == .orderedAscending }, id: \.self) { key in
+                                    if let records = groups[key] {
+                                        totals(for: records, name: groupName(key))
+                                    }
                                 }
                             }
                         }
-                        Divider()
-                        Text("Account quota").font(style.uiFont(size: 14, weight: .semibold))
-                        if history.accounts.isEmpty { Text("No provider reading for this day.").foregroundStyle(style.secondary) }
-                        ForEach(history.accounts, id: \.platform) { account in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(account.platform.capitalized) · \(account.sample.sampledAt.formatted(date: .omitted, time: .shortened))")
-                                    .font(style.uiFont(size: 12, weight: .semibold))
-                                Text(account.sample.windows.map {
-                                    "\(UsageWindowName.full(minutes: $0.windowMinutes)) \($0.quotaPercent.formatted(.number.precision(.fractionLength(0...1))))% used"
-                                }.joined(separator: " · "))
+                    }
+                    SheetSection("Account quota") {
+                        if history.accounts.isEmpty { SheetNote("No provider reading for this day.") }
+                        VStack(spacing: 0) {
+                            ForEach(history.accounts, id: \.platform) { account in
+                                line(account.platform.capitalized, note: account.sample.sampledAt.formatted(date: .omitted, time: .shortened),
+                                     value: account.sample.windows.map {
+                                         InterfaceLanguage.text(UsageWindowName.full(minutes: $0.windowMinutes)) + " "
+                                             + InterfaceLanguage.format("%@ used", ($0.quotaPercent / 100).formatted(.percent.precision(.fractionLength(0...1))))
+                                     }.joined(separator: " · "))
                             }
                         }
-                        Text("Quota shows the last account reading of the day. Project and agent totals use token counts reported for individual turns.")
-                            .foregroundStyle(style.secondary)
-                    } else { ProgressView() }
+                    }
+                    SheetNote("Quota shows the last account reading of the day. Project and agent totals use token counts reported for individual turns.")
                 }
-                .font(style.uiFont(size: 12)).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            } else {
+                WorkspaceProgress(label: "Reading usage history")
             }
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: min(620, programSize?.width ?? 620), height: min(420, programSize?.height ?? 420))
         .task(id: day) { await refresh() }
         .onChange(of: model.channelRunRevision) { _, _ in Task { await refresh() } }
-        .onExitCommand { model.workspaceSheet = nil }
+    }
+
+    private func line(_ name: String, note: String?, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.inside) {
+            Text(verbatim: name).font(style.uiFont(.text, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            if let note { Text(verbatim: note).font(style.uiFont(.label)).foregroundStyle(style.secondary) }
+            Spacer(minLength: Gap.close)
+            Text(verbatim: value).font(style.uiFont(.text)).monospacedDigit().foregroundStyle(style.secondary).multilineTextAlignment(.trailing)
+        }
+        .textSelection(.enabled)
+        .padding(.vertical, Gap.close)
+        .overlay(alignment: .bottom) { WorkspaceRule() }
+        .accessibilityElement(children: .combine)
     }
 
     private func groupKey(_ record: ChannelStore.DailyUsage.AgentTotal) -> String {
@@ -88,20 +92,18 @@ struct DailyUsageView: View {
         }
     }
 
-    @ViewBuilder
     private func totals(for records: [ChannelStore.DailyUsage.AgentTotal], name: String) -> some View {
         let measured = records.reduce(0) { $0 + $1.measuredRuns }
         let missing = records.reduce(0) { $0 + $1.unmeasuredRuns }
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(style.uiFont(size: 12, weight: .semibold)).textSelection(.enabled)
-            if measured > 0 {
-                let input = records.reduce(Decimal.zero) { $0 + Decimal($1.input) }
-                let output = records.reduce(Decimal.zero) { $0 + Decimal($1.output) }
-                let count = measured == 1 ? "1 measured turn" : "\(measured) measured turns"
-                Text("\(input.formatted()) input · \(output.formatted()) output tokens · \(count)")
-            }
-            if missing > 0 { Text(missing == 1 ? "Usage unavailable for 1 attempt." : "Usage unavailable for \(missing) attempts.") }
+        var parts: [String] = []
+        if measured > 0 {
+            let input = records.reduce(Decimal.zero) { $0 + Decimal($1.input) }
+            let output = records.reduce(Decimal.zero) { $0 + Decimal($1.output) }
+            parts.append(InterfaceLanguage.format("%@ in", input.formatted()) + " · " + InterfaceLanguage.format("%@ out", output.formatted()))
+            parts.append(InterfaceLanguage.format(measured == 1 ? "%@ turn" : "%@ turns", measured.formatted()))
         }
+        if missing > 0 { parts.append(InterfaceLanguage.format("%@ not reported", missing.formatted())) }
+        return line(name, note: nil, value: parts.joined(separator: " · "))
     }
 
     private func refresh() async {
@@ -113,5 +115,32 @@ struct DailyUsageView: View {
             history = result
             error = nil
         } catch { if day == selected { self.error = error.localizedDescription } }
+    }
+}
+
+/// One day back, one day on. The last day is today.
+private struct DayStepper: View {
+    @Binding var day: Date
+    @Environment(\.workspaceStyle) private var style
+
+    private var today: Bool { Calendar.current.isDateInToday(day) }
+
+    var body: some View {
+        HStack(spacing: Gap.hair) {
+            Button { InterfaceSounds.shared.press { move(-1) } } label: {
+                CapsaGlyph(icon: .chevronRight, size: style.glyphs.control).scaleEffect(x: -1)
+            }
+            .buttonStyle(WorkspaceButtonStyle(role: .quiet, iconOnly: true))
+            .workspaceHelp("Previous day").accessibilityLabel(InterfaceLanguage.text("Previous day"))
+            Text(verbatim: today ? InterfaceLanguage.text("Today") : day.formatted(date: .abbreviated, time: .omitted))
+                .font(style.uiFont(.text, weight: .medium)).monospacedDigit().frame(minWidth: 96)
+            WorkspaceIconButton(icon: .chevronRight, label: "Next day") { move(1) }.disabled(today)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(InterfaceLanguage.text("Day"))
+    }
+
+    private func move(_ days: Int) {
+        if let next = Calendar.current.date(byAdding: .day, value: days, to: day) { day = min(next, .now) }
     }
 }

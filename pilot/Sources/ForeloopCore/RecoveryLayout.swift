@@ -14,6 +14,23 @@ package struct TerminalTab: Identifiable, Codable, Equatable, Sendable {
             && SafetyGuards.redactSecrets(in: text) == text
     }
 
+    /// The program a terminal's own title names, or nil when the title only repeats the folder or the CLI itself.
+    /// A Shell's title is its folder while it waits and the command line while one runs; an agent's is its task, often
+    /// behind a turning mark. Set variables are dropped, and a title that could hold a secret is never shown.
+    package static func program(inTitle title: String, ignoring known: [String]) -> String? {
+        let marks = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "./~…"))
+        var text = String(title.unicodeScalars.drop { !marks.contains($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
+        while let space = text.firstIndex(of: " "), let equals = text.firstIndex(of: "="), equals < space,
+              text[..<equals].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+            text = text[text.index(after: space)...].trimmingCharacters(in: .whitespaces)
+        }
+        guard !text.isEmpty, !["/", "~", "…"].contains(where: text.hasPrefix), validName(String(text.prefix(64))),
+              SafetyGuards.redactSecrets(in: title) == title,
+              text.range(of: #"^[^\s@]+@[^\s:]+(:|$)"#, options: .regularExpression) == nil,
+              !known.contains(where: { $0.caseInsensitiveCompare(text) == .orderedSame }) else { return nil }
+        return String(text.prefix(64))
+    }
+
     @discardableResult
     package mutating func rename(_ text: String, pane: UUID? = nil) -> Bool {
         guard Self.validName(text) else { return false }

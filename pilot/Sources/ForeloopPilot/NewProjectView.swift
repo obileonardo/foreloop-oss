@@ -11,65 +11,54 @@ struct NewProjectView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("New Work Method Project", style: style)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close New Project", style: style, size: 27, action: close)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
+        SheetFrame("New Work Method Project", icon: .folder, width: \.sheet, height: SheetHeight.medium, onClose: close) {
             HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("Project name", text: $draft.name).workspaceField(style)
-                    WorkspaceMenuPicker(label: "Size", selection: $draft.size,
-                                        options: WorkMethodProject.Size.allCases.map { .init(value: $0, title: $0.title) },
-                                        style: style, fillWidth: true)
-                    TextField("Project description", text: $draft.what).workspaceField(style)
-                    TextField("Intended outcome", text: $draft.outcome).workspaceField(style)
-                    Button("Choose Parent Folder…", action: chooseParent)
-                    if let parent {
-                        Text(parent.path).font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(style.secondary).lineLimit(2).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: Gap.inside) {
+                    labelled("Project name") { WorkspaceField("Project name", text: $draft.name) }
+                    labelled("Size") {
+                        WorkspacePicker(label: "Size", selection: $draft.size, options: WorkMethodProject.Size.allCases.map { .init(value: $0, title: $0.title) }, fills: true)
                     }
+                    labelled("Project description") { WorkspaceField("Project description", text: $draft.what) }
+                    labelled("Intended outcome") { WorkspaceField("Intended outcome", text: $draft.outcome) }
                     Spacer(minLength: 0)
+                    WorkspaceButton("Choose Parent Folder…", fills: true, action: chooseParent)
+                    Text(verbatim: parent?.path ?? "").font(style.monoFont(.label))
+                        .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle).help(parent?.path ?? "")
                 }
-                .padding(16).frame(width: 267).disabled(busy)
-                Rectangle().fill(style.border).frame(width: 1)
+                .padding(style.gaps.group).frame(width: 280).disabled(busy)
+                WorkspaceRule(.frame, vertical: true)
                 if let plan {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            instrumentLabel("Files to create", style: style)
+                    SheetPage {
+                        SheetSection("Files to create") {
                             ForEach(plan.documents) { document in
-                                Text(document.path).font(.system(size: 11.5, design: .monospaced))
+                                Text(verbatim: document.path).font(style.monoFont(.label)).textSelection(.enabled)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                     }
                     .background(style.terminal)
                 } else {
-                    Text("Preview the Work Method files for this project size.")
-                        .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
+                    WorkspaceEmpty(icon: .file, title: "Files to create", message: "Preview the Work Method files for this project size.") { EmptyView() }
+                        .padding(style.gaps.group)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            rule
-            HStack {
-                if let error { Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert).lineLimit(2) }
-                Spacer()
-                Button("Preview Files", action: preview)
-                    .disabled(busy || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Create Project", action: create).disabled(busy || plan == nil || parent == nil)
-            }
-            .padding(.horizontal, 16).frame(height: 44)
+        } foot: {
+            SheetStatus(error, alert: true)
+            WorkspaceButton("Preview Files", action: preview)
+                .disabled(busy || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
+            WorkspaceButton("Create Project", role: .primary, action: create).disabled(busy || plan == nil || parent == nil)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 700, height: 404)
         .onChange(of: draft.name) { _, _ in plan = nil }
         .onChange(of: draft.size) { _, _ in plan = nil }
         .onChange(of: draft.what) { _, _ in plan = nil }
         .onChange(of: draft.outcome) { _, _ in plan = nil }
-        .onExitCommand(perform: close)
+    }
+
+    private func labelled(_ name: String, @ViewBuilder _ field: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Gap.tight) {
+            FieldLabel(name)
+            field()
+        }
     }
 
     private func chooseParent() {
@@ -121,6 +110,5 @@ struct NewProjectView: View {
         }
     }
 
-    private func close() { if !busy { model.workspaceSheet = nil } }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { if !busy { model.closeSheet() } }
 }

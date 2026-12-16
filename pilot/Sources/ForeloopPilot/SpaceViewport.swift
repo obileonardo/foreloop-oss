@@ -45,10 +45,10 @@ struct SpaceViewport<Placeholder: View>: View {
                                     placeholder(space)
                                 } else if style.onCRT && (space.terminalStatus == .starting || SeveranceRolodexLoader.probeLoadingOverlay) {
                                     ZStack {
-                                        Color(hex: SeverancePalette.glassEdge).opacity(0.88)
+                                        Color(hex: SeverancePalette.glassEdge).opacity(Light.full)
                                         SeveranceRolodexLoader(
                                             label: space.definition.name,
-                                            subtitle: "LOADING TERMINAL SESSION",
+                                            subtitle: InterfaceLanguage.text("Loading terminal session").uppercased(),
                                             tabCode: String(format: "%02d", (index ?? 0) + 1),
                                             scale: 1.18
                                         )
@@ -81,7 +81,10 @@ struct SpaceViewport<Placeholder: View>: View {
                     ForEach(Array(bar.enumerated()), id: \.element.id) { index, space in
                         let tile = grid.tile(index)
                         OverviewSpaceButton(space: space, selected: space.id == model.activeSpaceID,
-                                            style: style, caption: grid.caption) { model.selectSpace(id: space.id) }
+                                            style: style, caption: grid.caption, action: { model.selectSpace(id: space.id) }) { tab in
+                            model.selectSpace(id: space.id)
+                            model.selectTab(tab)
+                        }
                             .frame(width: tile.width, height: tile.height)
                             .position(x: tile.midX, y: tile.midY)
                     }
@@ -93,13 +96,13 @@ struct SpaceViewport<Placeholder: View>: View {
     }
 
     private struct OverviewGrid {
-        let gap: CGFloat = 8
-        let inset: CGFloat = 10
+        let gap = Gap.close
+        let inset = Gap.inside
         let count: Int
         let columns: Int
         let width: CGFloat
         let height: CGFloat
-        var caption: CGFloat { min(30, height * 0.36) }
+        var caption: CGFloat { min(Height.row, height * 0.36) }
 
         init(size: CGSize, count: Int) {
             // Even out the rows (five Spaces are three plus two) and keep the last row centred.
@@ -121,41 +124,64 @@ struct SpaceViewport<Placeholder: View>: View {
     }
 }
 
+/// One Space in the overview: its terminal, its name, and every tab it holds one press away.
 private struct OverviewSpaceButton: View {
     @ObservedObject var space: SpaceRuntime
     let selected: Bool
     let style: WorkspaceStyle
     let caption: CGFloat
     let action: () -> Void
+    let open: (UUID) -> Void
     @FocusState private var focused: Bool
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 0) {
                 if space.terminalState == nil {
-                    Text(space.terminalStatus.rawValue)
-                        .font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(1)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: Gap.close) {
+                        SpaceMark(spaceID: space.id, size: style.glyphs.feature, iconStyle: style.look.icons)
+                        Text(verbatim: space.terminalStatus.label).font(style.uiFont(.label)).lineLimit(1)
+                    }
+                    .foregroundStyle(style.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 0)
                 }
-                HStack(spacing: 6) {
-                    SpaceMark(spaceID: space.id, size: 13, iconStyle: style.look.icons)
-                    Text(space.definition.name).lineLimit(1)
+                WorkspaceRule(.quiet)
+                HStack(spacing: Gap.close) {
+                    SpaceMark(spaceID: space.id, size: style.glyphs.control, iconStyle: style.look.icons)
+                    Text(verbatim: space.definition.name).font(style.uiFont(.text, weight: .semibold)).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .font(style.uiFont(size: 11, weight: .semibold))
-                .padding(.horizontal, 8).frame(height: caption)
-                .background(style.consoleReadout)
+                .padding(.horizontal, Gap.inside).frame(height: caption)
+                .background(selected ? style.selectTint : hovered ? style.plateHover : style.consoleReadout)
             }
             .foregroundStyle(style.ink)
             .contentShape(Rectangle())
-            .overlay { Rectangle().strokeBorder(focused || selected ? style.focus : style.border, lineWidth: focused ? 2 : 1) }
+            .overlay {
+                Rectangle().strokeBorder(focused ? style.focus : selected ? style.selectMark : style.frameRule,
+                                         lineWidth: focused || selected ? LineWeight.strong : LineWeight.rule)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceBareStyle())
         .focused($focused)
+        .onHover { hovered = $0 }
         .onAppear { if selected { focused = true } }
-        .accessibilityLabel(space.definition.name + ", " + space.terminalStatus.rawValue)
+        .accessibilityLabel(space.definition.name + ", " + space.terminalStatus.label)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .overlay(alignment: .bottomTrailing) {
+            if space.tabs.count > 1 {
+                WorkspaceMenuButton("Tabs", size: .small, role: .quiet) {
+                    space.tabs.enumerated().map { index, tab in
+                        PickerMenuItem(title: "\(index + 1)  " + space.title(of: tab), selected: tab.id == space.activeTabID) { open(tab.id) }
+                    }
+                } label: {
+                    Text(verbatim: InterfaceLanguage.format("%@ tabs", space.tabs.count.formatted())).monospacedDigit()
+                }
+                .controls(about: space.definition.name)
+                .padding(.trailing, Gap.tight).frame(height: caption)
+            }
+        }
     }
 }

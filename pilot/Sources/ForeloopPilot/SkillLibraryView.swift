@@ -34,63 +34,35 @@ struct SkillLibraryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle("Skills Library", style: style, icon: .skill)
-                Spacer()
-                WorkspaceIconButton(icon: .refresh, label: "Refresh Skills", style: style, size: 27) {
-                    Task { await load() }
+        SheetFrame("Skills Library", icon: .skill, onClose: close) {
+            WorkspaceIconButton(icon: .refresh, label: "Refresh Skills") { Task { await load() } }.disabled(loading)
+        } side: {
+            SheetList("Find a skill", query: $query, onSubmit: { selection = filtered.first?.id }) {
+                if loading && skills.isEmpty {
+                    WorkspaceProgress(label: "Reading skills").padding(Gap.inside).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled(loading)
-                WorkspaceIconButton(icon: .close, label: "Close Skills Library", style: style, size: 27, action: close)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            HStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    TextField("Find a skill", text: $query)
-                        .workspaceField(style).padding(.horizontal, 10)
-                        .accessibilityLabel("Find a skill")
-                        .onSubmit { selection = filtered.first?.id }
-                    if loading && skills.isEmpty {
-                        ProgressView().controlSize(.small).accessibilityLabel("Reading skills")
-                            .frame(maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(filtered) { skill in skillRow(skill) }
-                            }
-                            .padding(.horizontal, 10)
-                        }
-                    }
-                }
-                .padding(.vertical, 12).frame(width: 242)
-                Rectangle().fill(style.border).frame(width: 1)
-                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            rule
-            HStack {
-                Text(error ?? "\(filtered.count) \(filtered.count == 1 ? "skill" : "skills")")
-                    .font(style.uiFont(size: 11.5).monospacedDigit()).foregroundStyle(error == nil ? style.secondary : style.alert)
-                Spacer()
-                if let selected {
-                    if let project = activeProject { linkMenu(for: selected, project: project) }
-                    Button("Show Source") { NSWorkspace.shared.activateFileViewerSelecting([selected.source]) }
+                ForEach(filtered) { skill in
+                    SheetRow(title: skill.name, detail: Array(Set(skill.locations.map(\.label))).sorted().joined(separator: " · "),
+                             selected: selection == skill.id) { selection = skill.id }
                 }
             }
-            .padding(.horizontal, 16).frame(height: 44)
+        } content: {
+            detail
+        } foot: {
+            SheetStatus(error ?? InterfaceLanguage.format(filtered.count == 1 ? "%@ skill" : "%@ skills", filtered.count.formatted()), alert: error != nil)
+            if let selected {
+                if let project = activeProject { linkMenu(for: selected, project: project) }
+                WorkspaceButton("Show Source") { NSWorkspace.shared.activateFileViewerSelecting([selected.source]) }
+            }
         }
-        .background(style.sidebar).foregroundStyle(style.ink)
-        .frame(width: 780, height: 508)
         .task { await load() }
         .task(id: selection) { await loadSelection() }
         .task(id: selection) { await readActivity() }
-        .onExitCommand(perform: close)
         .workspaceModal(isPresented: request != nil, style: style) {
             if let change = request {
                 let path = SkillLinks.destination(for: change.skill, target: change.target)
                 ConfirmationSheet(title: change.remove ? "Remove Skill Link" : "Link Skill to Project",
-                                  message: "\(change.project.name)/\(path)\n\nSource · \(change.skill.folder.path)",
+                                  message: "\(change.project.name)/\(path)\n\n" + InterfaceLanguage.format("Source · %@", change.skill.folder.path),
                                   confirmTitle: change.remove ? "Unlink" : "Link", returnCancels: change.remove, style: style,
                                   onConfirm: { request = nil; apply(change) },
                                   onCancel: { request = nil })
@@ -99,38 +71,31 @@ struct SkillLibraryView: View {
         }
     }
 
-    private func skillRow(_ skill: SkillLibrary.Skill) -> some View {
-        Button { selection = skill.id } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(skill.name).font(style.uiFont(size: 12, weight: .semibold)).lineLimit(2)
-                Text(Array(Set(skill.locations.map(\.label))).sorted().joined(separator: " · "))
-                    .font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(1)
-            }
-            .padding(.vertical, 7).padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selection == skill.id ? style.accent.opacity(0.16) : .clear, in: .rect(cornerRadius: style.controlRadius))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).surfaceFocusRing(style)
-        .accessibilityAddTraits(selection == skill.id ? .isSelected : [])
-    }
-
     private func linkMenu(for skill: SkillLibrary.Skill, project: RegisteredProject) -> some View {
-        Menu("Project Links") {
-            ForEach(SkillLinks.Target.allCases) { target in
+        WorkspaceMenuButton("Project Links") {
+            SkillLinks.Target.allCases.map { target in
+                let name = target.title
+                func item(_ words: String) -> NSMenuItem {
+                    let item = NSMenuItem(title: words, action: nil, keyEquivalent: "")
+                    item.isEnabled = false
+                    return item
+                }
                 switch links[target] {
                 case .unlinked:
-                    Button("Link for \(target.title)…") { request = LinkRequest(skill: skill, project: project, target: target, remove: false) }
+                    return PickerMenuItem(title: InterfaceLanguage.format("Link for %@…", name), selected: false) {
+                        request = LinkRequest(skill: skill, project: project, target: target, remove: false)
+                    }
                 case .managed:
-                    Button("Unlink from \(target.title)…") { request = LinkRequest(skill: skill, project: project, target: target, remove: true) }
-                case .existing:
-                    Text("\(target.title) · Existing link")
-                case .occupied:
-                    Text("\(target.title) · Name in use")
-                case nil:
-                    Text("\(target.title) · Unavailable")
+                    return PickerMenuItem(title: InterfaceLanguage.format("Unlink from %@…", name), selected: true) {
+                        request = LinkRequest(skill: skill, project: project, target: target, remove: true)
+                    }
+                case .existing: return item(InterfaceLanguage.format("%@ · Existing link", name))
+                case .occupied: return item(InterfaceLanguage.format("%@ · Name in use", name))
+                case nil: return item(InterfaceLanguage.format("%@ · Unavailable", name))
                 }
             }
+        } label: {
+            Text(verbatim: InterfaceLanguage.text("Project Links"))
         }
         .disabled(links.isEmpty || applying)
     }
@@ -138,55 +103,54 @@ struct SkillLibraryView: View {
     @ViewBuilder private var detail: some View {
         if let selected {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(selected.name).font(style.uiFont(size: 18, weight: .semibold)).lineLimit(2)
+                VStack(alignment: .leading, spacing: Gap.close) {
+                    Text(verbatim: selected.name).font(style.titleFont(.heading)).lineLimit(2).accessibilityAddTraits(.isHeader)
                     if let summary = selected.summary {
-                        Text(summary).font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(3)
+                        Text(verbatim: summary).font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text)).foregroundStyle(style.secondary).lineLimit(3)
                     }
-                    Text(selected.source.path).font(.system(size: 10.5, design: .monospaced))
+                    activity
+                    Text(verbatim: selected.source.path).font(style.monoFont(.label))
                         .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle)
-                        .help(selected.source.path)
-                    let paths = selected.locations.map { location in
-                        let providers = SkillLibrary.providers(at: location)
-                        let source = providers.isEmpty ? "Project library" : providers.joined(separator: ", ")
-                        return [source, location.project].compactMap { $0 }.joined(separator: " / ")
-                    }
-                    Text("Available from " + Array(Set(paths)).sorted().joined(separator: " · "))
-                        .font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary).lineLimit(2)
-                    if let reading {
-                        let count = "\(reading.count) \(reading.count == 1 ? "invocation" : "invocations")"
-                        let live = reading.active > 0 ? "\(reading.active) active" : "Idle"
-                        let headline = reading.count == 0 ? "Claude Code · No invocations reported" : "Claude Code · \(count) · \(live)"
-                        Text(verbatim: headline)
-                            .font(style.uiFont(size: 12, weight: .semibold))
-                            .accessibilityLabel("Claude skill activity")
-                            .accessibilityValue(Text(verbatim: headline))
-                            .accessibilityIdentifier("skill-activity")
-                        if let date = reading.lastUsed {
-                            Text("Last used \(date.formatted(date: .abbreviated, time: .shortened))" +
-                                 (reading.lastProject.map { " · " + URL(fileURLWithPath: $0).lastPathComponent } ?? ""))
-                                .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                        }
-                    } else {
-                        Text("Claude activity unavailable").font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                    }
-                    Text("New Claude sessions report activity by skill name. Other providers · Not tracked")
-                        .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
+                        .help(InterfaceLanguage.format("Available from %@", sources(of: selected)) + "\n" + selected.source.path)
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                rule
-                ScrollView {
-                    if let markdown {
-                        Text(verbatim: markdown).font(.system(size: 11.5, design: .monospaced))
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    }
-                }
-                .background(style.terminal)
+                .padding(style.gaps.group).frame(maxWidth: .infinity, alignment: .leading)
+                WorkspaceRule(.frame)
+                SheetText(text: markdown ?? "").frame(maxHeight: .infinity)
             }
         } else {
-            Text("Select a skill to inspect its source.")
-                .font(style.uiFont(size: 12.5)).foregroundStyle(style.secondary)
+            WorkspaceEmpty(icon: .skill, title: "Skills Library", message: "Select a skill to inspect its source.") { EmptyView() }
         }
+    }
+
+    private func sources(of skill: SkillLibrary.Skill) -> String {
+        let paths = skill.locations.map { location in
+            let providers = SkillLibrary.providers(at: location)
+            let source = providers.isEmpty ? InterfaceLanguage.text("Project library") : providers.joined(separator: ", ")
+            return [source, location.project].compactMap { $0 }.joined(separator: " / ")
+        }
+        return Array(Set(paths)).sorted().joined(separator: " · ")
+    }
+
+    /// Claude reports a skill by name as it runs it; the other providers report nothing.
+    @ViewBuilder private var activity: some View {
+        let headline: String = if let reading {
+            "Claude Code · " + (reading.count == 0 ? InterfaceLanguage.text("No invocations reported")
+                : InterfaceLanguage.format(reading.count == 1 ? "%@ invocation" : "%@ invocations", reading.count.formatted()) + " · "
+                    + (reading.active > 0 ? InterfaceLanguage.format("%@ active", reading.active.formatted()) : InterfaceLanguage.text("Idle")))
+        } else { InterfaceLanguage.text("Claude activity unavailable") }
+        let last = reading?.lastUsed.map { date in
+            InterfaceLanguage.format("Last used %@", date.formatted(date: .abbreviated, time: .shortened))
+                + (reading?.lastProject.map { " · " + URL(fileURLWithPath: $0).lastPathComponent } ?? "")
+        }
+        VStack(alignment: .leading, spacing: Gap.hair) {
+            Text(verbatim: headline)
+                .font(style.uiFont(.text, weight: .medium))
+                .accessibilityLabel(InterfaceLanguage.text("Claude skill activity"))
+                .accessibilityValue(Text(verbatim: headline))
+                .accessibilityIdentifier("skill-activity")
+            if let last { SheetNote(last) }
+        }
+        .workspaceHelp("New Claude sessions report activity by skill name. Other providers · Not tracked")
     }
 
     private func load() async {
@@ -265,6 +229,5 @@ struct SkillLibraryView: View {
         }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { model.closeSheet() }
 }

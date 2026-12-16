@@ -11,7 +11,6 @@ struct SeveranceScreen<Terminal: View>: View {
     @ObservedObject var model: PilotModel
     /// The window's style, in the Severance palette. The screen keeps the Look's type and icons.
     let style: WorkspaceStyle
-    let switchKeys: String
     /// From 0 in a small window to 1 in a roomy one: the glass margins shrink to give the terminal rows.
     var roomy: CGFloat = 1
     @ViewBuilder var terminal: () -> Terminal
@@ -40,34 +39,38 @@ struct SeveranceScreen<Terminal: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            CRTDoubleRule(bow: 7, color: ink, halo: halo, strength: strength, reduceMotion: reduceMotion)
-                .padding(.top, 8)
+                .modifier(SeverancePhosphorGlow(active: glows, halo: halo, strength: strength))
+            CRTDoubleRule(bow: 7, color: ink, halo: halo, strength: strength)
+                .padding(.top, Gap.close)
+            VStack(spacing: 0) {
             // The rules dip toward the terminal at their ends, so it keeps a wider margin than their bow.
             terminal()
-                .padding(.vertical, 12 + 2 * roomy)
-            CRTDoubleRule(bow: -6.5, color: ink, halo: halo, strength: strength, reduceMotion: reduceMotion)
+                .padding(.vertical, Gap.inside + 2 * roomy)
+            CRTDoubleRule(bow: -6.5, color: ink, halo: halo, strength: strength)
             if model.showInlineMeters {
                 InlineMeters(model: model, style: screen, screenInk: MeterInk(ink: ink, secondary: secondary, line: line,
                                                                        fill: Color(hex: SeverancePalette.bloom),
                                                                        canvas: canvas))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                CRTDoubleRule(bow: -7, color: ink, halo: halo, strength: strength, reduceMotion: reduceMotion)
+                    .modifier(SeverancePhosphorGlow(active: glows, halo: halo, strength: strength))
+                CRTDoubleRule(bow: -7, color: ink, halo: halo, strength: strength)
             }
             // As on the MDR screen, every outline is lit in the ink; quieter text keeps the secondary tone.
-            SeveranceBinBar(model: model, ink: ink, line: ink.opacity(0.8), canvas: canvas, secondary: secondary,
+            SeveranceBinBar(model: model, ink: ink, line: ink.opacity(Light.full), canvas: canvas, secondary: secondary,
                             focus: focus, icons: style.look.icons, sag: 10)
                 // Room for the 18 pt open and flapping lids under the rule's dipping ends at every bin (D-060, #105).
-                .padding(.top, 24)
+                .padding(.top, style.gaps.section)
+                .modifier(SeverancePhosphorGlow(active: glows, halo: halo, strength: strength))
             // At least 12 pt below the lowest (middle) bin's usage bar after the glass arc sag (D-060, #105).
-            coordinates.padding(.top, 16)
+            coordinates
+                .padding(.top, style.gaps.group)
+                .modifier(SeverancePhosphorGlow(active: glows, halo: halo, strength: strength))
+            }
+            .pageSlot(covered: browsing)
         }
-        .padding(.horizontal, 38 + 8 * roomy)
-        .padding(.top, 22 + 8 * roomy)
-        .padding(.bottom, 16 + 6 * roomy)
-        .compositingGroup()
-        // Phosphor glow, as the bin-opening frame shows it: a tight bloom and a wide halo around everything lit.
-        .shadow(color: glows ? halo.opacity(0.6 + 0.3 * strength) : .clear, radius: 2 + 2 * strength)
-        .shadow(color: glows ? halo.opacity(0.2 + 0.4 * strength) : .clear, radius: 6 + 10 * strength)
+        .padding(.horizontal, style.gaps.page + 8 * roomy)
+        .padding(.top, style.gaps.group + 8 * roomy)
+        .padding(.bottom, style.gaps.group + 6 * roomy)
         .background { CRTGlass(strength: strength) }
         .clipShape(CRTTube())
         .anchorPreference(key: SeveranceTubeKey.self, value: .bounds) { $0 }
@@ -91,31 +94,28 @@ struct SeveranceScreen<Terminal: View>: View {
     /// seal as the MDR header ends in the Lumon seal. The housing's top edge holds the title bar controls (D-034, D-060).
     private var header: some View {
         ZStack(alignment: .trailing) {
-            HStack(spacing: 10) {
-                spaceChip
-                Text(space.terminalStatus.label.uppercased())
-                    .font(SeveranceFace.font(12))
-                    .tracking(0.6)
-                    .foregroundStyle(secondary)
-                    .accessibilityLabel("Terminal status \(space.terminalStatus.label)")
-                Spacer(minLength: 12)
-                usageReadout
-                controls
-                if !BuildVariant.isDaily { testBadge }
+            // Where you are, the keys on the glass's own axis, and the session's reading before the seal.
+            HeaderRow(gap: Gap.close * 2, axis: (sealWidth - Gap.tight) / 2) {
+                ViewThatFits(in: .horizontal) {
+                    if !browsing { identity(status: true) }
+                    identity(status: false)
+                }
+                HeaderKeys(model: model)
+                usageKey
             }
-            .padding(.leading, 18)
-            .padding(.trailing, sealWidth / 2 + 14)
-            .padding(.top, 5)
+            .padding(.leading, style.gaps.group)
+            .padding(.trailing, sealWidth / 2 + style.gaps.group)
+            .padding(.top, Gap.tight)
             .frame(height: headerHeight + 4)
             .overlay {
                 ZStack {
                     if glows {
                         CRTFrame(topBow: 7, bottomBow: 5, sideBow: 5.5, corner: 7)
-                            .stroke(halo.opacity(0.45 * strength), lineWidth: 3)
+                            .stroke(halo.opacity(0.45 * strength), lineWidth: LineWeight.heavy)
                             .blur(radius: 2.5)
                     }
                     CRTFrame(topBow: 7, bottomBow: 5, sideBow: 5.5, corner: 7)
-                        .stroke(ink, lineWidth: 1.1)
+                        .stroke(ink, lineWidth: LineWeight.rule)
                 }
                 .allowsHitTesting(false)
             }
@@ -126,33 +126,30 @@ struct SeveranceScreen<Terminal: View>: View {
         .frame(height: sealHeight)
     }
 
+    private var browsing: Bool { model.page != nil }
+
+    @ViewBuilder private func identity(status: Bool) -> some View {
+        HStack(spacing: Gap.inside) {
+            if browsing { TerminalKey(model: model) } else { spaceChip }
+            if status {
+                SessionStatus(status: space.terminalStatus)
+            }
+        }
+    }
+
     /// The Space's name in the strip's filled chip: dark caps on the lit ink, as MESSAGE TO THE BOARD is drawn.
     private var spaceChip: some View {
         Text(space.definition.name.uppercased())
-            .font(SeveranceFace.font(14))
-            .tracking(0.8)
+            .font(SeveranceFace.font(.title))
+            .tracking(Tracking.caps)
             .foregroundStyle(canvas)
             .lineLimit(1)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Gap.inside)
             .frame(height: 22)
             .background(ink, in: .rect(cornerRadius: 2))
             .fixedSize()
             .accessibilityLabel(space.definition.name)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    /// The test build's mark, as the strip's small outlined chip at its right end.
-    private var testBadge: some View {
-        Text(InterfaceLanguage.text("Test build").uppercased())
-            .font(SeveranceFace.font(11))
-            .tracking(0.6)
-            .foregroundStyle(secondary)
-            .padding(.horizontal, 6)
-            .frame(height: 18)
-            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(line, lineWidth: 1))
-            .fixedSize()
-            .help("Separate test build with its own data. Your daily Foreloop is unaffected.")
-            .accessibilityLabel(InterfaceLanguage.text("Test build"))
     }
 
     /// The project as an engraved Severance crest seal on the header's right end, combining the meridian crest
@@ -167,111 +164,97 @@ struct SeveranceScreen<Terminal: View>: View {
             canvas: canvas
         )
         .help(model.activeProjectPath)
-        .accessibilityLabel("Project \(projectName)")
+        .accessibilityLabel(InterfaceLanguage.text("Project") + ": " + projectName)
     }
 
     /// The header's reading: this Mac's memory in Shell; else each window the plan reports, named by its length
-    /// (Weekly 34% Used), or context; else why there is none.
+    /// (Weekly 34% Used), or context; else why there is none. It gives up the calmer window first, then the name.
     private var usageReadout: some View {
         let memory = model.activeMemory
         let usage = model.activeUsage
         let context = model.activeContext?.usedPercent
+        func percent(_ value: Double) -> String { "\(value.formatted(.number.precision(.fractionLength(0))))%" }
+        let used = " " + InterfaceLanguage.text("Used").uppercased()
+        let windows = (usage?.windows ?? []).map { (name: usageWindowName($0.windowMinutes).uppercased(), value: $0.quotaPercent) }
+        let nearest = windows.max { $0.value < $1.value }
         let readings: [(name: String, value: String)] = if let memory {
             [(memory.localizedAmount.uppercased(), (memory.percentText + " " + InterfaceLanguage.text("Memory")).uppercased())]
-        } else if let usage {
-            usage.windows.enumerated().map { index, window in
-                (usageWindowName(window.windowMinutes).uppercased(),
-                 "\(window.quotaPercent.formatted(.number.precision(.fractionLength(0))))%"
-                    + (index == usage.windows.count - 1 ? " USED" : ""))
-            }
+        } else if !windows.isEmpty {
+            windows.enumerated().map { ($1.name, percent($1.value) + ($0 == windows.count - 1 ? used : "")) }
         } else if let context {
-            [("", "\(context.formatted(.number.precision(.fractionLength(0...1))))% CONTEXT")]
+            [("", percent(context) + " " + InterfaceLanguage.text("Context").uppercased())]
         } else {
             []
         }
+        let short: [(name: String, value: String)] = memory.map { [(InterfaceLanguage.text("Memory").uppercased(), $0.percentText)] } ?? nearest.map { [($0.name, percent($0.value))] } ?? readings
+        // The narrowest header keeps what is measured: "5H 73%", never a bare number.
+        let brief: [(name: String, value: String)] = model.spaceMeter(for: model.activeSpaceID).map { [($0.windowTag, $0.percentText)] } ?? short
         let note: String? = model.usageRefreshFailed ? InterfaceLanguage.text("Refresh unavailable").uppercased() : nil
-        return HStack(spacing: 10) {
-            if let note {
-                Text(note)
-                    .font(SeveranceFace.font(11.5))
-                    .tracking(0.5)
-                    .foregroundStyle(secondary)
-                    .lineLimit(1)
-            }
-            if readings.isEmpty {
-                Text((model.meterAbsenceShort ?? InterfaceLanguage.text("No usage sample")).uppercased())
-                    .font(SeveranceFace.font(13.5))
-                    .tracking(0.55)
-                    .foregroundStyle(secondary)
-                    .lineLimit(1)
-            }
-            ForEach(Array(readings.enumerated()), id: \.offset) { _, reading in
-                HStack(spacing: 6) {
-                    if !reading.name.isEmpty {
-                        Text(reading.name)
-                            .font(SeveranceFace.font(11.5))
-                            .tracking(0.5)
-                            .foregroundStyle(secondary)
-                            .lineLimit(1)
-                    }
-                    Text(reading.value)
-                        .font(SeveranceFace.font(13.5))
-                        .tracking(0.55)
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                }
-            }
+        return ViewThatFits(in: .horizontal) {
+            readingRow(note: note, readings)
+            if note != nil { readingRow(note: nil, readings) }
+            readingRow(note: nil, short)
+            readingRow(note: nil, brief)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(memory != nil ? InterfaceLanguage.text("Memory") : usage == nil && context != nil ? InterfaceLanguage.text("Context") : InterfaceLanguage.text("Plan usage"))
-        .accessibilityValue(memory?.spoken ?? ([note].compactMap { $0 } + (readings.isEmpty ? [model.meterAbsenceNote ?? "Not available"]
+        .accessibilityValue(memory?.spoken ?? ([note].compactMap { $0 } + (readings.isEmpty ? [model.meterAbsenceNote ?? InterfaceLanguage.text("Not available")]
             : readings.map { [$0.name, $0.value].filter { !$0.isEmpty }.joined(separator: " ") }))
             .joined(separator: ", "))
     }
 
-    private var controls: some View {
-        HStack(spacing: 2) {
-            if model.isRefreshingUsage {
-                ProgressView().controlSize(.small).tint(ink).accessibilityLabel("Refreshing usage")
-            } else if model.activeSpaceReadsUsage {
-                Button { model.refreshUsage() } label: {
-                    CapsaGlyph(icon: .refresh, style: style.look.icons, size: 13)
-                        .frame(width: 24, height: 24)
-                        .overlay { focusRing(refreshFocused) }
-                        .contentShape(Rectangle())
+    private func readingRow(note: String?, _ readings: [(name: String, value: String)]) -> some View {
+        HStack(spacing: Gap.inside) {
+            if let note { Text(note).font(SeveranceFace.font(.label)).tracking(Tracking.caps).foregroundStyle(secondary) }
+            if readings.isEmpty {
+                Text((model.meterAbsenceShort ?? InterfaceLanguage.text("No usage sample")).uppercased())
+                    .font(SeveranceFace.font(.label)).tracking(Tracking.caps).foregroundStyle(secondary)
+            }
+            ForEach(Array(readings.enumerated()), id: \.offset) { _, reading in
+                HStack(spacing: Gap.tight + Gap.hair) {
+                    if !reading.name.isEmpty {
+                        Text(reading.name).font(SeveranceFace.font(.label)).tracking(Tracking.caps).foregroundStyle(secondary)
+                    }
+                    Text(reading.value).font(SeveranceFace.font(.text)).foregroundStyle(ink)
                 }
-                .buttonStyle(.plain)
-                .focused($refreshFocused)
-                .foregroundStyle(model.canRefreshUsage ? ink : secondary)
-                .disabled(!model.canRefreshUsage)
-                .help("Refresh usage")
-                .accessibilityLabel("Refresh usage")
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// The reading and its details are one key: press it and the bins with every meter open below.
+    private var usageKey: some View {
+        HStack(spacing: Gap.tight) {
+            if model.isRefreshingUsage {
+                WorkspaceProgress(label: nil).accessibilityLabel(InterfaceLanguage.text("Refreshing usage"))
+            } else if model.usageRefreshFailed, model.canRefreshUsage {
+                WorkspaceIconButton(icon: .refresh, label: "Refresh usage") { model.refreshUsage() }
             }
             Button { model.showInlineMeters.toggle() } label: {
-                CapsaGlyph(icon: .chevron, style: style.look.icons, size: 12)
-                    .rotationEffect(model.showInlineMeters ? .degrees(180) : .zero)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.showInlineMeters)
-                    .frame(width: 24, height: 24)
-                    .overlay { focusRing(detailsFocused) }
-                    .contentShape(Rectangle())
+                HStack(spacing: Gap.close) {
+                    usageReadout
+                    CapsaGlyph(icon: .chevron, size: style.glyphs.inline)
+                        .rotationEffect(model.showInlineMeters ? .degrees(180) : .zero)
+                        .animation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.state), value: model.showInlineMeters)
+                }
             }
-            .buttonStyle(.plain)
-            .focused($detailsFocused)
-            .foregroundStyle(ink)
-            .help(model.showInlineMeters ? InterfaceLanguage.text("Hide meter details") : InterfaceLanguage.text("Show meter details"))
+            .buttonStyle(HeaderKeyStyle(selected: false, wide: true))
+            .disabled(browsing)
+            .workspaceHelp(model.showInlineMeters ? "Hide meter details" : "Show meter details")
             .accessibilityLabel(InterfaceLanguage.text("Meter details"))
             .accessibilityValue(model.showInlineMeters ? InterfaceLanguage.text("Expanded") : InterfaceLanguage.text("Collapsed"))
         }
     }
 
     private func focusRing(_ shown: Bool) -> some View {
-        RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(shown ? focus : .clear, lineWidth: 1.5)
+        RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(shown ? focus : .clear, lineWidth: LineWeight.strong)
     }
 
     // MARK: Coordinates
 
     private var coordinates: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: style.gaps.group) {
             TerminalSessionBar(space: space, projectPath: model.activeProjectPath, style: screen)
                 .id(model.activeSpaceID)
             if let state = space.terminalState {
@@ -279,9 +262,9 @@ struct SeveranceScreen<Terminal: View>: View {
                 SeveranceGrid(terminal: state)
             }
             separator
-            Text(switchKeys + " " + InterfaceLanguage.text("Switch Space"))
+            Text(verbatim: model.spaceSwitchHint)
         }
-        .font(SeveranceFace.font(12))
+        .font(SeveranceFace.font(.label))
         .foregroundStyle(secondary)
         .lineLimit(1)
         .frame(maxWidth: .infinity)
@@ -318,16 +301,10 @@ struct CRTGlass: View {
                 endRadiusFraction: 0.80
             )
             if strength > 0 {
-                Canvas { context, size in
-                    var grid = Path()
-                    var y: CGFloat = 0
-                    while y < size.height {
-                        grid.addRect(CGRect(x: 0, y: y, width: size.width, height: 0.5))
-                        y += 1.5
-                    }
-                    context.fill(grid, with: .color(.black.opacity(0.13 * strength)))
-                    // The two ceiling-light bays narrow towards the centre of the bowed glass.
-                    // The second row is smaller and dimmer, as on the MDR monitor.
+                ScanLines(pitch: 1.5, opacity: 0.13 * strength)
+                // The two ceiling-light bays narrow towards the centre of the bowed glass.
+                // The second row is smaller and dimmer, as on the MDR monitor. Both end, blur included, in the top fifth.
+                EdgeCanvas(depth: { EdgeInsets(top: $0.height * 0.21 + 8, leading: 0, bottom: 0, trailing: 0) }) { context, size in
                     for (top, depth, intensity) in [(0.048, 0.072, 0.34), (0.142, 0.040, 0.16)] {
                         context.drawLayer { light in
                             light.addFilter(.blur(radius: max(2.5, min(8, size.height * 0.007))))
@@ -347,10 +324,12 @@ struct CRTGlass: View {
                                 panel.addQuadCurve(to: point(outer + size.width * 0.035, 1),
                                                    control: point((outer + inner) / 2, 0.59))
                                 panel.closeSubpath()
-                                light.fill(panel, with: .linearGradient(Gradient(colors: [
-                                    reflection.opacity(intensity * strength),
-                                    reflection.opacity(intensity * 0.38 * strength)
-                                ]), startPoint: point(inner, 0), endPoint: point(outer, 0.9)))
+                                // Each bay fades out at both ends, so no edge is left standing at the centre of the glass.
+                                light.fill(panel, with: .linearGradient(Gradient(stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: reflection.opacity(intensity * 0.7 * strength), location: 0.42),
+                                    .init(color: .clear, location: 1)
+                                ]), startPoint: point(inner, 0), endPoint: point(outer, 0)))
                             }
                         }
                     }
@@ -376,14 +355,24 @@ struct CRTGlass: View {
                     endRadiusFraction: 0.46
                 )
                 // Deep recessed tube contact shadow and crisp specular rim describe glass thickness inside the housing.
-                CRTTube().stroke(.black.opacity(0.84 * strength), lineWidth: 26).blur(radius: 10)
-                CRTTube().stroke(.black.opacity(0.55 * strength), lineWidth: 8).blur(radius: 3)
-                CRTTube().stroke(LinearGradient(stops: [
+                // Drawn in edge strips so the central terminal area allocates no full-window offscreen blur bitmap.
+                EdgeCanvas(depth: { _ in EdgeInsets(top: 84, leading: 84, bottom: 84, trailing: 84) }) { context, size in
+                    let tube = CRTTube().path(in: CGRect(origin: .zero, size: size))
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: 10))
+                        layer.stroke(tube, with: .color(.black.opacity(0.84 * strength)), lineWidth: LineWeight.heavy)
+                    }
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: 3))
+                        layer.stroke(tube, with: .color(.black.opacity(0.55 * strength)), lineWidth: LineWeight.heavy)
+                    }
+                }
+                GradientOutline(shape: CRTTube(), gradient: LinearGradient(stops: [
                     .init(color: Color(hex: SeverancePalette.ink).opacity(0.54 * strength), location: 0),
                     .init(color: Color(hex: SeverancePalette.line).opacity(0.16 * strength), location: 0.26),
                     .init(color: .clear, location: 0.54),
                     .init(color: Color(hex: SeverancePalette.line).opacity(0.32 * strength), location: 1)
-                ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2.2)
+                ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: LineWeight.strong)
             }
         }
         .clipShape(CRTTube())
@@ -414,38 +403,34 @@ struct CRTDoubleRule: View {
     let color: Color
     var halo: Color = Color(hex: SeverancePalette.halo)
     var strength: CGFloat = 1
-    var reduceMotion: Bool = false
-
-    @State private var hum = false
 
     var body: some View {
         let glow = max(0, min(1, strength))
-        let pulse: CGFloat = (!reduceMotion && glow > 0 && hum) ? 1.0 : 0.88
         ZStack(alignment: .top) {
             if glow > 0 {
                 // Wide neon-phosphor outer bloom
-                rulePair(lineWidth: 4.5, style: nil)
-                    .foregroundStyle(halo.opacity(0.34 * glow * pulse))
+                rulePair(lineWidth: LineWeight.heavy, style: nil)
+                    .foregroundStyle(halo.opacity(0.34 * glow))
                     .blur(radius: 4.0)
                 // Tight luminous neon aura
-                rulePair(lineWidth: 2.1, style: nil)
-                    .foregroundStyle(color.opacity(0.52 * glow * pulse))
+                rulePair(lineWidth: LineWeight.strong, style: nil)
+                    .foregroundStyle(color.opacity(0.52 * glow))
                     .blur(radius: 1.3)
                 // Subtle fine CRT static grain along the filament edge
-                rulePair(lineWidth: 1.1, style: StrokeStyle(lineWidth: 1.1, dash: [2, 3, 5, 2, 1, 4]))
-                    .foregroundStyle(Color.white.opacity(0.28 * glow * pulse))
+                rulePair(lineWidth: LineWeight.rule, style: StrokeStyle(lineWidth: LineWeight.rule, dash: [2, 3, 5, 2, 1, 4]))
+                    .foregroundStyle(Color.white.opacity(0.28 * glow))
                     .blur(radius: 0.4)
             }
             // Crisp bright phosphor core slightly hotter toward center like a curved CRT scanbeam
-            rulePair(lineWidth: 1.05, style: nil)
+            rulePair(lineWidth: LineWeight.rule, style: nil)
                 .foregroundStyle(
                     LinearGradient(
                         stops: [
-                            .init(color: color.opacity(0.76), location: 0),
+                            .init(color: color.opacity(Light.strong), location: 0),
                             .init(color: color, location: 0.22),
-                            .init(color: Color.white.opacity(glow > 0 ? 0.94 : 0.86), location: 0.5),
+                            .init(color: Color.white.opacity(glow > 0 ? Light.full : Light.full), location: 0.5),
                             .init(color: color, location: 0.78),
-                            .init(color: color.opacity(0.76), location: 1)
+                            .init(color: color.opacity(Light.strong), location: 1)
                         ],
                         startPoint: .leading,
                         endPoint: .trailing
@@ -453,12 +438,6 @@ struct CRTDoubleRule: View {
                 )
         }
         .frame(height: abs(bow) + 5.5, alignment: .top)
-        .onAppear {
-            guard !reduceMotion && glow > 0 else { return }
-            withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true)) {
-                hum = true
-            }
-        }
         .accessibilityHidden(true)
     }
 
@@ -568,7 +547,7 @@ private struct SeveranceGrid: View {
     var body: some View {
         if let grid = terminal.surfaceSize {
             Text("\(grid.columns) × \(grid.rows)")
-                .accessibilityLabel("\(grid.columns) columns by \(grid.rows) rows")
+                .accessibilityLabel(InterfaceLanguage.format("%@ columns by %@ rows", String(grid.columns), String(grid.rows)))
         }
     }
 }
@@ -591,32 +570,51 @@ extension View {
     }
 }
 
+/// Phosphor glow scoped to each lit Severance chrome band, keeping the center terminal and covered pages out of
+/// full-window offscreen compositing and shadow blur buffers.
+private struct SeverancePhosphorGlow: ViewModifier {
+    let active: Bool
+    let halo: Color
+    let strength: CGFloat
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .compositingGroup()
+                .shadow(color: halo.opacity(Light.half + 0.3 * strength), radius: 2 + 2 * strength)
+                .shadow(color: halo.opacity(Light.low + 0.4 * strength), radius: 6 + 10 * strength)
+        } else {
+            content
+        }
+    }
+}
+
 struct CRTRecess: View {
     /// The navy housing's deep recessed cavity (D-034, D-060): molded bezel depth, inner shadow and specular lip.
     var body: some View {
+        let bleed = Gap.inside + Gap.tight
         ZStack {
-            // Outer molded bezel shadow cast into the housing recess
-            CRTTube()
-                .stroke(.black.opacity(0.82), lineWidth: 14)
-                .blur(radius: 7)
-            // Tight cavity seam directly around the glass perimeter
-            CRTTube()
-                .stroke(.black.opacity(0.65), lineWidth: 3)
+            // Outer molded bezel shadow cast into the housing recess plus tight cavity seam, drawn in rim strips.
+            EdgeCanvas(depth: { _ in EdgeInsets(top: 88, leading: 88, bottom: 88, trailing: 88) }) { context, size in
+                let tube = CRTTube().path(in: CGRect(origin: .zero, size: size).insetBy(dx: bleed, dy: bleed))
+                context.drawLayer { layer in
+                    layer.addFilter(.blur(radius: 7))
+                    layer.stroke(tube, with: .color(.black.opacity(Light.full)), lineWidth: LineWeight.heavy)
+                }
+                context.stroke(tube, with: .color(.black.opacity(Light.strong)), lineWidth: LineWeight.heavy)
+            }
+            .padding(-bleed)
             // Caught overhead light along the bottom/lower bevel lip of the molded housing
-            CRTTube()
-                .stroke(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.45), location: 0),
-                            .init(color: .clear, location: 0.38),
-                            .init(color: Color(hex: SeverancePalette.ink).opacity(0.16), location: 0.82),
-                            .init(color: .white.opacity(0.14), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.5
-                )
+            GradientOutline(shape: CRTTube(), gradient: LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(Light.mid), location: 0),
+                    .init(color: .clear, location: 0.38),
+                    .init(color: Color(hex: SeverancePalette.ink).opacity(Light.soft), location: 0.82),
+                    .init(color: .white.opacity(Light.soft), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ), lineWidth: LineWeight.frame)
                 .offset(y: 2)
         }
         .allowsHitTesting(false)

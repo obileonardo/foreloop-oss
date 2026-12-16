@@ -109,7 +109,7 @@ import Testing
     #expect(try GrokAttentionHook.install(in: hooks))
     let url = hooks.appendingPathComponent(GrokAttentionHook.fileName)
     let file = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: [[String: Any]]]])
-    #expect(Set(file["hooks"].map { Array($0.keys) } ?? []) == ["Notification", "Stop", "SubagentStart", "SubagentStop"])
+    #expect(Set(file["hooks"].map { Array($0.keys) } ?? []) == ["SessionStart", "Notification", "Stop", "SubagentStart", "SubagentStop"])
     let hook = try #require((file["hooks"]?["Stop"]?.first?["hooks"] as? [[String: Any]])?.first)
     #expect(hook["type"] as? String == "command")
     #expect(hook["command"] as? String == GrokAttentionHook.command)
@@ -131,9 +131,13 @@ import Testing
     process.environment = ["PATH": "/usr/bin:/bin", AttentionRelay.receiverKey: "/nonexistent/Foreloop"]
     let input = Pipe()
     process.standardInput = input
+    // The command exits without reading. On a busy Mac it is gone before this write, and the default SIGPIPE
+    // ended the whole test run while the slowest test, the loopback one, was still going (#159).
+    let writer = input.fileHandleForWriting
+    try #require(fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0)
     try process.run()
-    try input.fileHandleForWriting.write(contentsOf: Data(#"{"hookEventName":"Stop"}"#.utf8))
-    try input.fileHandleForWriting.close()
+    try? writer.write(contentsOf: Data(#"{"hookEventName":"Stop"}"#.utf8))
+    try writer.close()
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
 }
@@ -148,7 +152,9 @@ import Testing
     #expect(settings["statusLine"] == nil)
     let hooks = try #require(settings["hooks"] as? [String: [[String: Any]]])
     #expect(Set(hooks.keys) == ["PermissionRequest", "PreToolUse", "Notification", "Stop", "StopFailure",
-                                "UserPromptSubmit", "SubagentStart", "SubagentStop"])
+                                "UserPromptSubmit", "SubagentStart", "SubagentStop", "SessionStart"])
+    let start = try #require((hooks["SessionStart"]?.first?["hooks"] as? [[String: Any]])?.first)
+    #expect(start["async"] as? Bool == true)
     #expect(hooks["Stop"]?.count == 2)
     // The prompt hook runs in the background, so a sent prompt never waits on Foreloop (#98).
     let prompt = try #require((hooks["UserPromptSubmit"]?.first?["hooks"] as? [[String: Any]])?.first)

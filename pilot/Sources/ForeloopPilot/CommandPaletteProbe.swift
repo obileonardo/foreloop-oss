@@ -182,8 +182,7 @@ extension TerminalInteractionProbe {
     /// second line names the menu its item is in.
     private func paletteMatchesTheMenuBar() throws -> [String] {
         guard let menu = NSApp.mainMenu else { throw Failure("The menu bar was unavailable") }
-        var openedHosts = false
-        let entries = PaletteCatalog.entries(for: model) { openedHosts = true }
+        let entries = PaletteCatalog.entries(for: model)
         let rows = entries.map(\.item)
         let preferences = BuildVariant.preferences
         let before = preferences.bool(forKey: "sessions.visible")
@@ -194,8 +193,10 @@ extension TerminalInteractionProbe {
         let toggled = preferences.bool(forKey: "sessions.visible")
         sessions.run()
         try require(toggled != before && preferences.bool(forKey: "sessions.visible") == before, "Sessions toggle failed")
+        let available = model.canChangeSpacePair
         entries.first(where: { $0.item.id == "command.Remote Hosts" })?.run()
-        try require(openedHosts == model.canChangeSpacePair, "Remote Hosts command disagreed with menu availability")
+        try require((model.workspaceSheet == .remoteHosts) == available, "Remote Hosts command disagreed with menu availability")
+        if available { model.closeSheet() }
         let titles = Set(rows.map(\.title))
         func leaves(_ menu: NSMenu) -> [NSMenuItem] {
             menu.items.flatMap { item -> [NSMenuItem] in

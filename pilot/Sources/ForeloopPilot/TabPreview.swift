@@ -17,7 +17,7 @@ extension PilotModel {
     }
 
     func previewTab(_ tab: UUID, in space: SpaceRuntime, keyboard: Bool) {
-        guard canChangeSpacePair, openWindows.isEmpty, space.draggingPane == nil,
+        guard canChangeSpacePair, terminalIsFree, space.draggingPane == nil,
               isVisibleSpace(space.id), let entry = space.tabs.first(where: { $0.id == tab }) else { return }
         tabPreviewTask?.cancel()
         previewReturnPane = keyboard ? activeSpace.activePane?.id : nil
@@ -83,8 +83,8 @@ extension View {
                 model.previewTab(tab.id, in: space, keyboard: true)
                 return .handled
             }
-            .accessibilityHint("Press Down Arrow to show panes.")
-            .accessibilityAction(named: Text("Show panes")) {
+            .accessibilityHint(InterfaceLanguage.text("Press Down Arrow to show panes."))
+            .accessibilityAction(named: Text(InterfaceLanguage.text("Show panes"))) {
                 model.previewTab(tab.id, in: space, keyboard: true)
             }
             .onDisappear {
@@ -111,17 +111,17 @@ struct TabPanePreview: View {
             let x = max(12, min(size.width - width - 12, anchor.minX))
             let y = min(size.height - height - 12, anchor.maxY + 5)
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: Gap.close) {
                     Text(verbatim: space.definition.name)
-                    Text("Tab \(index + 1)").foregroundStyle(style.secondary)
+                    Text(InterfaceLanguage.format("Tab %@", String(index + 1))).foregroundStyle(style.secondary)
                     Spacer()
                     Text(ids.count == 1 ? "1 pane" : "\(ids.count) panes")
                         .foregroundStyle(style.secondary)
                 }
-                .font(style.uiFont(size: 12, weight: .semibold))
-                .padding(.horizontal, 12).frame(height: 35)
+                .font(style.uiFont(.text, weight: .semibold))
+                .padding(.horizontal, Gap.inside).frame(height: 35)
                 .background(style.consoleReadout)
-                Rectangle().fill(style.border).frame(height: 1)
+                WorkspaceRule(.frame)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(ids.enumerated()), id: \.element) { position, id in
@@ -129,10 +129,10 @@ struct TabPanePreview: View {
                                 let folder = space.folderLabel(for: id, among: ids)
                                 let status = space.paneStatus(pane)
                                 Button { model.selectPreviewPane(id, tab: tab.id, in: space) } label: {
-                                    HStack(spacing: 10) {
+                                    HStack(spacing: Gap.inside) {
                                         Text("\(position + 1)").monospacedDigit().foregroundStyle(style.secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(verbatim: folder).font(style.uiFont(size: 13, weight: .medium))
+                                        VStack(alignment: .leading, spacing: Gap.hair) {
+                                            Text(verbatim: folder).font(style.uiFont(.text, weight: .medium))
                                             Text(verbatim: (pane.currentDirectory as NSString).abbreviatingWithTildeInPath)
                                                 .foregroundStyle(style.secondary)
                                         }
@@ -140,13 +140,13 @@ struct TabPanePreview: View {
                                         Spacer(minLength: 0)
                                         Text(status).fixedSize().foregroundStyle(style.secondary)
                                     }
-                                    .font(style.uiFont(size: 11))
-                                    .padding(.horizontal, 12).frame(height: 46)
+                                    .font(style.uiFont(.label))
+                                    .padding(.horizontal, Gap.inside).frame(height: 46)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PreviewRowStyle(style: style, selected: id == (preview.highlighted ?? tab.selectedPaneID)))
                                 .focused($focused, equals: id)
-                                .accessibilityLabel("Pane \(position + 1), \(folder), \(status)")
+                                .accessibilityLabel(InterfaceLanguage.format("Pane %@", String(position + 1)) + ", " + folder + ", " + status)
                                 .accessibilityValue(Text(verbatim: pane.currentDirectory))
                                 .accessibilityAddTraits(id == (preview.highlighted ?? tab.selectedPaneID) ? .isSelected : [])
                             }
@@ -174,7 +174,7 @@ private struct PreviewRowStyle: ButtonStyle {
     @State private var hovered = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(style.focus.opacity(configuration.isPressed ? 0.20 : hovered ? 0.13 : selected ? 0.08 : 0))
+            .background(style.focus.opacity(configuration.isPressed ? Light.low : hovered ? Light.soft : selected ? Light.faint : 0))
             .overlay(alignment: .leading) {
                 if selected { Rectangle().fill(style.focus).frame(width: 2) }
             }

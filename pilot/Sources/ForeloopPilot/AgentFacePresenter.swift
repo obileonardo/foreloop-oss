@@ -62,11 +62,11 @@ final class AgentFacePresenter: NSObject, NSMenuDelegate {
         }
         let count = model.pendingChannelEdits
         if count > 0 {
-            let item = NSMenuItem(title: "Review Channel edits (\(count))", action: #selector(reviewEdits), keyEquivalent: "")
+            let item = NSMenuItem(title: InterfaceLanguage.text("Review Channel edits") + " (\(count))", action: #selector(reviewEdits), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
         } else if rows.isEmpty {
-            let item = NSMenuItem(title: "Nothing is waiting on you", action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: InterfaceLanguage.text("Nothing is waiting on you"), action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }
@@ -77,7 +77,7 @@ final class AgentFacePresenter: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open Foreloop", action: #selector(openForeloop), keyEquivalent: "")
+        let open = NSMenuItem(title: InterfaceLanguage.text("Open Foreloop"), action: #selector(openForeloop), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
     }

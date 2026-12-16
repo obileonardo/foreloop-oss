@@ -27,7 +27,9 @@ struct QuitRecoveryProbe {
         }
         window.makeKeyAndOrderFront(nil)
         window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1440, height: 900)), display: true)
-        if phase == "recover" {
+        if phase == "return" {
+            try await checkConversations(window, bin: fixtureBin)
+        } else if phase == "recover" {
             try await checkInterruption(window, restart: preset == .paperStudio)
         } else if phase == "clean" {
             guard model.pendingQuitRecovery == nil, model.confirmation == nil, model.previousShellOutput.isEmpty,
@@ -50,6 +52,7 @@ struct QuitRecoveryProbe {
             guard let shell = model.spaces.first(where: { $0.id == "shell" }) else { throw Failure("Missing Shell") }
             try await wait("The initial idle Shell did not attach") { shell.terminalState?.surface != nil }
             switch phase {
+            case "talk": try await prepareConversations(bin: fixtureBin)
             case "interrupt": try await prepareInterruption(shell, retain: preset == .paperStudio)
             case "active": try await checkQuit(shell, window: window)
             case "busy": try await checkBusyShell(shell, window: window)
@@ -64,7 +67,7 @@ struct QuitRecoveryProbe {
         }
         // A real quit exits the process before this point. The runner also independently bounds each launch.
         try await Task.sleep(for: .seconds(4))
-        throw Failure("\(phase) remained open after Quit\(window.openModal == nil ? "" : " with a modal")")
+        throw Failure("\(phase) remained open after Quit\(window.openModal == nil ? "" : " with a modal"). \(model.confirmation?.message ?? "No question")")
     }
 
     private func prepareInterruption(_ shell: SpaceRuntime, retain: Bool) async throws {
@@ -124,18 +127,18 @@ struct QuitRecoveryProbe {
         window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1024, height: 680)), display: true)
         try await Task.sleep(for: .milliseconds(300))
         try photograph(window, "interrupted-compact")
-        guard !agent.isRunning, model.confirmation?.message.contains("start fresh") == true else { throw Failure("Unexpected agent continuation") }
+        guard !agent.isRunning, model.confirmation?.message.contains("Start fresh: Codex (2).") == true else { throw Failure("Unexpected agent continuation") }
         if restart {
-            try press("Restart Sessions", in: window)
+            try await press("Restart Sessions", in: window)
             try await wait("Missing folder did not offer Retry") { model.confirmation?.confirmTitle == "Retry" && !agent.isRunning }
             try write("Folder needed.", at: "retry.txt")
             try await wait("Fixture folder not restored") { contents("available.txt") != nil }
-            try press("Retry", in: window)
+            try await press("Retry", in: window)
             try await wait("Agent split not recovered") {
                 agent.tabs == original.tabs && agent.activeTabID == original.selectedTabID && model.quitInventory().agents.count == 2
             }
         } else {
-            try press("Dismiss", in: window)
+            try await press("Dismiss", in: window)
         }
         try await wait("Recovery notice still present") { model.confirmation == nil && window.openModal == nil }
         model.selectSpace(id: "shell")
@@ -236,7 +239,7 @@ struct QuitRecoveryProbe {
         try await wait("The second Command-Q did not reopen the question") { model.confirmation != nil && window.openModal != nil }
         guard let confirmation = model.confirmation else { throw Failure("Missing quit confirmation") }
         try write("Command-Q asked. Return cancelled. Both original fixture processes answered. Quit selected.\n", at: "active-confirmed.txt")
-        try press(confirmation.confirmTitle, in: window)
+        try await press(confirmation.confirmTitle, in: window)
         try await skipSessionSummaries(fixtureSpaces.count)
     }
 
@@ -256,7 +259,7 @@ struct QuitRecoveryProbe {
         }
         try await capture(window, name: "reopen")
         if restart {
-            try press(notice.confirmTitle, in: window)
+            try await press(notice.confirmTitle, in: window)
             try await wait("The explicit restart did not start the two fixture processes") {
                 fixtureSpaces.allSatisfy { id in
                     guard let previous = contents("\(id).active.started"), let restarted = contents("\(id).reopen.started") else { return false }
@@ -265,7 +268,7 @@ struct QuitRecoveryProbe {
             }
             model.setConfirmQuitWithSessions(false)
         } else {
-            try press("Dismiss", in: window)
+            try await press("Dismiss", in: window)
         }
         try await wait("The reopen notice remained visible") { window.openModal == nil }
         model.selectSpace(id: "shell")
@@ -315,7 +318,8 @@ struct QuitRecoveryProbe {
         return event
     }
 
-    private func press(_ name: String, in window: NSWindow) throws {
+    func press(_ name: String, in window: NSWindow) async throws {
+        await ProbeControls.exposeNativeHierarchy()
         func value(_ node: NSObject, _ key: String) -> Any? {
             node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil
         }
@@ -333,23 +337,23 @@ struct QuitRecoveryProbe {
         _ = button.value(forKey: "accessibilityPerformPress")
     }
 
-    private func capture(_ window: NSWindow, name: String) async throws {
+    func capture(_ window: NSWindow, name: String) async throws {
         try await Task.sleep(for: .milliseconds(250))
         guard window.frame.size == NSSize(width: 1440, height: 900) else { throw Failure("Unexpected full window frame") }
         // Stage Manager can scale a WindowServer capture into its sidebar. Capture the workspace's actual AppKit view.
         try photograph(window, name)
     }
 
-    private func write(_ text: String, at name: String) throws {
+    func write(_ text: String, at name: String) throws {
         try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
     }
 
-    private func contents(_ name: String) -> String? {
+    func contents(_ name: String) -> String? {
         guard let text = try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8), !text.isEmpty else { return nil }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func wait(_ message: String, until ready: () -> Bool) async throws {
+    func wait(_ message: String, until ready: () -> Bool) async throws {
         for _ in 0..<60 {
             if ready() { return }
             try await Task.sleep(for: .milliseconds(100))
@@ -357,7 +361,7 @@ struct QuitRecoveryProbe {
         throw Failure(message)
     }
 
-    private struct Failure: LocalizedError {
+    struct Failure: LocalizedError {
         let errorDescription: String?
         init(_ text: String) { errorDescription = text }
     }

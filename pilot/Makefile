@@ -35,6 +35,16 @@ bundle: build
 	rm -rf "$(APP_BUNDLE)"; \
 	mkdir -p "$(APP_BUNDLE)/Contents/MacOS" "$(APP_BUNDLE)/Contents/Resources"; \
 	cp "$$BIN_DIR/ForeloopPilot" "$(APP_BUNDLE)/Contents/MacOS/ForeloopPilot"; \
+	if [ "$(CONFIG)" = release ]; then \
+		SYMBOLS="$$BIN_DIR/ForeloopPilot.dSYM"; BINARY="$(APP_BUNDLE)/Contents/MacOS/ForeloopPilot"; \
+		ID=$$(dwarfdump --uuid "$$BINARY" | awk '{ print $$2 }'); \
+		if [ -n "$$ID" ] && dwarfdump --uuid "$$SYMBOLS" 2>/dev/null | grep -q "$$ID"; then \
+			ditto "$$SYMBOLS" "$(APP_BUNDLE).dSYM" && strip -x "$$BINARY" 2>/dev/null || exit 1; \
+			echo "Symbols for crash reports: $(APP_BUNDLE).dSYM"; \
+		else \
+			echo "No matching symbols file, so the symbols stay in the app."; \
+		fi; \
+	fi; \
 	for bundle in "$$BIN_DIR"/*.bundle; do \
 		if [ -d "$$bundle" ]; then cp -R "$$bundle" "$(APP_BUNDLE)/Contents/Resources/"; fi; \
 	done; \

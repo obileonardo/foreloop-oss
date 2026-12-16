@@ -8,7 +8,7 @@ Foreloop runs on Apple Silicon Macs (`arm64`) with macOS 14 or later.
 2. Verify the download checksum in Terminal before extracting:
 
 ```sh
-shasum -a 256 -c Foreloop-v0.1.9.zip.sha256
+shasum -a 256 -c Foreloop-v0.1.10.zip.sha256
 ```
 
 The expected output ends with `: OK`. If verification fails, discard the archive and download both files again from the same release.

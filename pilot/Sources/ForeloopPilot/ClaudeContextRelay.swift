@@ -66,6 +66,7 @@ struct ClaudeContextRelay {
         guard meter != nil || arguments[2] == "-", arguments.count == 3 || attention != nil,
               let data = try? AntigravityStatus.read(.standardInput) else { return EXIT_FAILURE }
         if let attention, let signal = AttentionSignals.antigravity(data) { try? attention.record(signal) }
+        if let attention, let report = ConversationReport.antigravity(data) { try? attention.recordConversation(report) }
         guard let meter else { return EXIT_SUCCESS }
         do {
             try AntigravityStatus.receive(data, to: Self(id: meter, source: "Antigravity").sampleURL)
@@ -103,6 +104,13 @@ struct ClaudeContextRelay {
         default: nil
         }
         if let signal { try? relay.record(signal) }
+        // Grok sets GROK_AGENT=1 for the commands it runs. A Grok started by one of them is not the pane's own.
+        let report: ConversationReport? = switch arguments[2] {
+        case "claude": ConversationReport.claude(data)
+        case "grok" where ProcessInfo.processInfo.environment["GROK_AGENT"] != "1": ConversationReport.grok(data)
+        default: nil
+        }
+        if let report { try? relay.recordConversation(report) }
         return EXIT_SUCCESS
     }
 

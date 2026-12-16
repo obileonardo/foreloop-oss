@@ -1,3 +1,4 @@
+import ForeloopCore
 import SwiftUI
 
 /// One sweep per real reporting window. Keep the value readable independently of the ticks.
@@ -19,7 +20,7 @@ struct WorkstationGauge: View {
                 .padding(15)
             Sweep(fraction: min(1, max(0, value / 100)), ink: style.mist,
                   quiet: style.bracket.opacity(contrast == .increased ? 0.55 : 0.28))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: value)
+                .animation(reduceMotion ? nil : WorkspaceMotion.enter(MotionStep.panel), value: value)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(value.formatted(.number.precision(.fractionLength(0...1))))
                     .font(style.monoFont(size: compact ? 21 : 27, weight: .semibold))

@@ -12,18 +12,43 @@ struct PilotSpaceBar: View {
             PilotSpaceWheel(model: model, style: style)
                 .padding(.horizontal, 186)
                 .frame(height: 86)
+                .overlay(alignment: .leading) { PilotSpaceList(model: model).padding(.leading, style.gaps.group) }
                 .overlay(alignment: .trailing) {
-                    PilotExploreButton(style: style, action: model.showExploreAgents)
-                        .padding(.trailing, 18)
+                    WorkspaceButton("Explore Agents", icon: .plus, size: .large, action: model.showExploreAgents)
+                        .workspaceHelp("Explore agents: add agents to the bar or install their CLIs")
+                        .padding(.trailing, style.gaps.group)
                 }
             PilotFooter(model: model, style: style)
+                .padding(.bottom, Gap.close)
                 .frame(maxHeight: .infinity)
-                .overlay(alignment: .top) {
-                    Rectangle().fill(style.pilotDot).frame(height: 1).padding(.horizontal, 18)
-                        .accessibilityHidden(true)
-                }
         }
         .background(Color.black)
+    }
+}
+
+/// How many Spaces the wheel holds, since it can show only those nearest the open one, and the way to any of them.
+private struct PilotSpaceList: View {
+    @ObservedObject var model: PilotModel
+    @Environment(\.workspaceStyle) private var style
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        let spaces = model.barSpaces
+        if spaces.count > 1 {
+            Button {
+                anchor.show(spaces.map { space in
+                    PickerMenuItem(title: space.definition.name, selected: space.id == model.activeSpaceID) { model.selectSpace(id: space.id) }
+                }, style: style)
+            } label: {
+                HStack(spacing: Gap.close) {
+                    Text(verbatim: InterfaceLanguage.format("%@ Spaces", spaces.count.formatted())).monospacedDigit()
+                    CapsaGlyph(icon: .chevron, size: style.glyphs.inline)
+                }
+            }
+            .buttonStyle(WorkspaceButtonStyle(size: .large)).fixedSize()
+            .background(MenuAnchorView(anchor: anchor))
+            .workspaceHelp("Shows every Space")
+        }
     }
 }
 
@@ -47,25 +72,25 @@ struct PilotSpaceTabFace: View {
         let lit = focused || hovered ? 1.0 : light
         let longName = name.count > 14
         let gauge = meter.flatMap { $0.stale ? nil : $0 }
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             if let gauge {
-                PilotDial(meter: gauge, ink: style.ink, signal: style.focus, light: light, warning: warning)
+                PilotDial(meter: gauge, ink: style.ink, signal: style.signal, light: light, warning: warning)
                     .frame(width: 50, height: 50)
             } else {
                 SpaceMark(spaceID: spaceID, size: longName ? 23 : 30, iconStyle: style.look.icons)
                     .frame(width: longName ? 27 : 42, height: 42)
             }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: Gap.tight) {
+                HStack(spacing: Gap.tight) {
                     if gauge != nil {
                         SpaceMark(spaceID: spaceID, size: 17, iconStyle: style.look.icons)
                     }
                     Text(verbatim: name)
-                        .font(longName ? PilotType.body(13, weight: .semibold) : PilotType.tab(14, weight: .semibold))
+                        .font(longName ? PilotType.body(.text, weight: .semibold) : PilotType.tab(.title, weight: .semibold))
                         .minimumScaleFactor(0.75).lineLimit(2).truncationMode(.tail)
                         .underline(focused, color: style.focus)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: Gap.close) {
                     if let shortcutLabel { Text(verbatim: shortcutLabel).foregroundStyle(style.secondary) }
                     if let attention {
                         CapsaGlyph(icon: AttentionPulse.glyph(for: attention), style: style.look.icons, size: 12)
@@ -77,39 +102,34 @@ struct PilotSpaceTabFace: View {
                             .foregroundStyle(warning ? style.alert : style.secondary)
                     }
                 }
-                .font(PilotType.value(10, weight: .semibold))
+                .font(PilotType.value(.label, weight: .semibold))
                 .frame(height: 12)
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, longName ? 18 : 19 + 24 * light)
+        .padding(.horizontal, longName ? style.gaps.group : style.gaps.group + 24 * light)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(style.ink)
+        // The belt steps back by colour, never by fading the whole tile: every name stays readable.
+        .foregroundStyle(lit > 0.5 ? style.ink : style.secondary)
         .background {
             PilotHousing().fill(LinearGradient(colors: [
-                Color(hex: style.pilot.rule).opacity(0.83 - lit * 0.54),
-                Color(hex: style.pilot.trough).opacity(0.7 - lit * 0.65)
+                Color(hex: style.pilot.rule).opacity(Light.full - lit * 0.54),
+                Color(hex: style.pilot.trough).opacity(Light.strong - lit * 0.65)
             ], startPoint: .top, endPoint: .bottom))
             if light > 0 && !longName {
-                PilotCircuit(signal: style.focus, ink: style.ink)
+                PilotCircuit(signal: style.signal, ink: style.ink)
                     .opacity(light)
                     .clipShape(PilotHousing())
             }
             if hovered || focused {
-                PilotHousing().fill(style.focus.opacity(0.14))
+                PilotHousing().fill(style.signal.opacity(Light.soft))
             }
         }
         .contentShape(PilotHousing())
     }
 
     private func windowTag(_ meter: SpaceMeterReading) -> String {
-        switch meter.kind {
-        case .memory: return "RAM"
-        case .quota(let window):
-            if window.lowercased() == "weekly" { return "WK" }
-            if window.hasSuffix("-hour") { return window.dropLast(5) + "H" }
-            return "LIMIT"
-        }
+        meter.windowTag
     }
 }
 
@@ -140,13 +160,13 @@ private struct PilotCircuit: View {
                     network.move(to: CGPoint(x: width - 45, y: y))
                     network.addLine(to: CGPoint(x: width, y: y + 8))
                 }
-                ctx.stroke(network, with: .color(ink.opacity(0.1)), lineWidth: 0.8)
+                ctx.stroke(network, with: .color(ink.opacity(Light.faint)), lineWidth: LineWeight.rule)
                 var route = Path()
                 route.move(to: CGPoint(x: width - 45, y: 6))
                 route.addLine(to: CGPoint(x: width - 33, y: height * 0.49))
                 route.addLine(to: CGPoint(x: width - 23, y: height * 0.49 + 2))
                 route.addLine(to: CGPoint(x: width - 30, y: height * 0.7))
-                ctx.stroke(route, with: .color(signal.opacity(0.69)), lineWidth: 1.25)
+                ctx.stroke(route, with: .color(signal.opacity(Light.strong)), lineWidth: LineWeight.rule)
                 ctx.fill(Path(ellipseIn: CGRect(x: width - 32, y: height * 0.7 - 2, width: 4, height: 4)),
                          with: .color(signal))
             }
@@ -170,7 +190,7 @@ private struct PilotDial: View {
         ZStack {
             PilotDialArc(sweep: min(1, max(0, meter.percent / 100)), ink: ink, signal: signal,
                          light: light, warning: warning, reduceMotion: reduceMotion)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.38), value: meter.percent)
+                .animation(reduceMotion ? nil : WorkspaceMotion.enter(MotionStep.panel), value: meter.percent)
             Text(verbatim: meter.percentText)
                 .font(.system(size: 14, weight: .medium).monospacedDigit()).lineLimit(1)
                 .minimumScaleFactor(0.75).frame(width: 35)
@@ -208,48 +228,14 @@ private struct PilotDialArc: View, Animatable {
                            endAngle: .degrees(145.5 + n * 270), clockwise: false)
                 let live = n < sweep
                 let flashed = !reduceMotion && live && light > 0 && light < 1 && abs(n - highlight) < 0.085
-                let color = flashed ? ink : live ? (light > 0.25 || warning ? signal : ink) : ink.opacity(0.23)
-                ctx.stroke(arc, with: .color(color), lineWidth: flashed ? 4 : index % 5 == 0 ? 3 : 2)
+                let color = flashed ? ink : live ? (light > 0.25 || warning ? signal : ink) : ink.opacity(Light.low)
+                ctx.stroke(arc, with: .color(color), lineWidth: flashed ? LineWeight.heavy : index % 5 == 0 ? LineWeight.heavy : LineWeight.strong)
             }
             var pointer = Path()
             pointer.move(to: point(sweep, radius: radius - 7))
             pointer.addLine(to: point(sweep, radius: radius + 1))
-            ctx.stroke(pointer, with: .color(ink), lineWidth: 1.6)
+            ctx.stroke(pointer, with: .color(ink), lineWidth: LineWeight.frame)
         }
-    }
-}
-
-/// Explore stays pinned to the right. Its outline is reserved for keyboard focus.
-private struct PilotExploreButton: View {
-    let style: WorkspaceStyle
-    let action: () -> Void
-    @State private var hovered = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                CapsaGlyph(icon: .plus, style: style.look.icons, size: 13)
-                Text(verbatim: InterfaceLanguage.text("Explore agents"))
-                    .font(PilotType.tab(12.5))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(style.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(hovered ? style.elevated : .clear)
-            .overlay {
-                if focused { Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: 2) }
-            }
-            .contentShape(Rectangle())
-            .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onHover { hovered = $0 }
-        .help(InterfaceLanguage.text("Explore agents: add agents to the bar or install their CLIs"))
-        .accessibilityLabel(InterfaceLanguage.text("Explore agents"))
     }
 }
 
@@ -260,26 +246,26 @@ private struct PilotFooter: View {
     var body: some View {
         HStack(spacing: 0) {
             PilotSessionClock(space: model.activeSpace, style: style)
-            Spacer(minLength: 12)
+            Spacer(minLength: Gap.inside)
             TimelineView(.periodic(from: .now, by: 30)) { timeline in
                 Text(verbatim: note(at: timeline.date))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             if model.canRefreshUsage {
-                WorkspaceIconButton(icon: .refresh, label: InterfaceLanguage.text("Refresh usage"), style: style, size: 20) {
+                WorkspaceIconButton(icon: .refresh, label: "Refresh usage", size: .small) {
                     model.refreshUsage()
                 }
-                .padding(.leading, 6)
+                .padding(.leading, Gap.close)
             }
             PilotDot(style: style)
-            Text(verbatim: switchKeys)
+            Text(verbatim: model.spaceSwitchHint)
                 .lineLimit(1)
                 .fixedSize()
         }
-        .font(PilotType.label(11))
+        .font(PilotType.label(.label))
         .foregroundStyle(style.secondary)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, style.gaps.group)
     }
 
     /// When the active Space's usage was sampled, or one line saying why it has none.
@@ -294,16 +280,6 @@ private struct PilotFooter: View {
         let minutes = max(0, Int(date.timeIntervalSince(sampledAt) / 60))
         return minutes == 0 ? InterfaceLanguage.text("Usage sampled just now") : InterfaceLanguage.format("Usage sampled %@ min ago", String(minutes))
     }
-
-    /// "⌃1 to ⌃6 switch Space" while the bar's keys run in order, else the command palette's key (#66).
-    private var switchKeys: String {
-        let count = min(model.barSpaceIDs.count, WorkspaceCommand.spaceCommands.count)
-        let keys = WorkspaceCommand.spaceCommands.prefix(count).map(model.shortcut)
-        guard count > 1, let first = keys.first, let last = keys.last,
-              keys.enumerated().allSatisfy({ Set($1.modifiers) == Set(first.modifiers) && $1.key == String($0 + 1) })
-        else { return InterfaceLanguage.format("%@ switch Space", model.shortcut(.commandPalette).label) }
-        return InterfaceLanguage.format("%@ switch Space", "\(first.label)…\(last.label)")
-    }
 }
 
 /// How long the active Space's session has run, from its first terminal opening (`SpaceRuntime.sessionStartedAt`).
@@ -315,7 +291,7 @@ private struct PilotSessionClock: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let elapsed = space.sessionStartedAt.map { max(0, Int(timeline.date.timeIntervalSince($0))) }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: Gap.inside) {
                 // A quiet label and a lit time, as the Track Mode panels set Last over 01:38.902 (study-v3).
                 PilotLabel(text: InterfaceLanguage.text("Session"), size: 11, style: style)
                 Text(verbatim: elapsed.map(Self.clock) ?? "--:--:--")

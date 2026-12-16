@@ -16,10 +16,12 @@ struct SeverancePortraitArt: View {
     }
 
     var body: some View {
-        let tint = portrait.tint.map(Color.init(hex:)) ?? style.collaborationFill
+        let tint = portrait.pigment(style)
+        // A chosen colour reaches the lines of the scan, not only its wash, or every colour looks the same cyan.
+        let line = portrait.tint == nil ? style.ink : style.ink.portraitMix(with: tint, by: 0.42)
         switch variant {
         case 0, 1:
-            FacialScan(portrait: subject, ink: style.ink, glass: style.terminal, tint: tint,
+            FacialScan(portrait: subject, ink: line, glass: style.terminal, tint: tint,
                        radiograph: variant == 0, openness: openness, yaw: yaw, pitch: pitch)
         case 2:
             GeometryReader { bounds in
@@ -27,11 +29,11 @@ struct SeverancePortraitArt: View {
                 let scale: CGFloat = side < 44 ? 0.84 : 0.75
                 ZStack(alignment: .top) {
                     employeeCoat(tint)
-                    PortraitHead(portrait: subject, style: style, openness: openness)
+                    PortraitHead(portrait: subject, style: style, openness: openness, glance: yaw * 4)
                         .frame(width: side * scale, height: side * scale)
                         .background {
-                            style.ink.opacity(0.62)
-                                .mask { PortraitHead(portrait: subject, style: style, openness: openness) }
+                            style.ink.opacity(Light.half)
+                                .mask { PortraitHead(portrait: subject, style: style, openness: openness, glance: yaw * 4) }
                                 .scaleEffect(side < 44 ? 1.07 : 1.022)
                         }
                 }
@@ -39,11 +41,11 @@ struct SeverancePortraitArt: View {
                 .compositingGroup()
             }
         case 4:
-            PortraitHead(portrait: subject, style: style, openness: openness)
-                .opacity(0.46)
+            PortraitHead(portrait: subject, style: style, openness: openness, glance: yaw * 4)
+                .opacity(Light.mid)
                 .overlay { animalScan(tint) }
         default:
-            PortraitHead(portrait: subject, style: style, openness: openness)
+            PortraitHead(portrait: subject, style: style, openness: openness, glance: yaw * 4)
                 .overlay { engraving }
                 .compositingGroup()
         }
@@ -60,7 +62,7 @@ struct SeverancePortraitArt: View {
                 hatch.addLine(to: CGPoint(x: x - side * 0.6, y: side))
             }
             context.stroke(hatch, with: .linearGradient(
-                Gradient(colors: [style.terminal.opacity(0.08), style.terminal.opacity(0.50)]),
+                Gradient(colors: [style.terminal.opacity(Light.faint), style.terminal.opacity(Light.half)]),
                 startPoint: .zero, endPoint: CGPoint(x: side, y: side)), lineWidth: 0.8)
         }
         .blendMode(.sourceAtop)
@@ -117,7 +119,7 @@ struct SeverancePortraitArt: View {
                 func p(_ a: CGFloat, _ b: CGFloat) -> CGPoint { point(50 + side * (50 - a), b) }
                 let center = p(x, y)
                 let orbit = Path(ellipseIn: CGRect(x: center.x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                context.stroke(orbit, with: .color(tint.opacity(0.44)), lineWidth: 6)
+                context.stroke(orbit, with: .color(tint.opacity(Light.mid)), lineWidth: 6)
                 bone.addPath(orbit)
                 bone.move(to: p(50, top))
                 bone.addQuadCurve(to: p(x - radius - 4, y), control: p(x - radius - 2, top))
@@ -146,7 +148,7 @@ struct SeverancePortraitArt: View {
                 }
             }
             context.stroke(bone, with: .color(ink), style: StrokeStyle(lineWidth: detail ? 1.5 : 3, lineJoin: .round))
-            context.stroke(detailLines, with: .color(ink.opacity(0.75)), lineWidth: 0.94)
+            context.stroke(detailLines, with: .color(ink.opacity(Light.strong)), lineWidth: 0.94)
         }
     }
 }
@@ -253,7 +255,7 @@ private struct ScanDrawing {
                     let x = CGFloat(i) * 3.0
                     let y = 96 - abs(x) * 0.88
                     let z = 27 - abs(x) * 0.4
-                    stroke(line(p(x, 72, z), p(x * 0.9, y, z)), tint.opacity(0.5), 1)
+                    stroke(line(p(x, 72, z), p(x * 0.9, y, z)), tint.opacity(Light.half), 1)
                 }
             }
         }
@@ -263,11 +265,11 @@ private struct ScanDrawing {
     private func ear(_ sign: CGFloat) {
         let fold = loop { a in p(sign * width * (33 + 5 * cos(a)), 54 + 10 * sin(a), -2 - 5 * cos(a)) }
         context.fill(fold, with: .color(glass))
-        stroke(fold, ink.opacity(0.78), detail ? 1.35 : 2.6)
+        stroke(fold, ink.opacity(Light.full), detail ? 1.35 : 2.6)
         if detail {
             let inner = line(p(sign * width * 35, 51, -5), p(sign * width * 32, 50, 0),
                              p(sign * width * 34, 55, -3), p(sign * width * 32, 59, 0))
-            stroke(inner, ink.opacity(0.52), 1.3)
+            stroke(inner, ink.opacity(Light.half), 1.3)
         }
     }
 
@@ -328,7 +330,7 @@ private struct ScanDrawing {
         shell.closeSubpath()
         context.fill(shell, with: .color(glass))
         let light = p(-12, 38, 26)
-        let wash = Gradient(colors: [tint.opacity(xray ? 0.18 : 0.80), tint.opacity(xray ? 0.06 : 0.18), ink.opacity(0.65)])
+        let wash = Gradient(colors: [tint.opacity(xray ? Light.mid : Light.full), tint.opacity(xray ? Light.soft : Light.low), ink.opacity(Light.strong)])
         context.fill(shell, with: .radialGradient(wash, center: light, startRadius: 0, endRadius: 54))
         if detail {
             for i in stride(from: 0, to: count, by: xray ? 2 : 4) {
@@ -337,7 +339,7 @@ private struct ScanDrawing {
             stroke(meridians, ink.opacity(xray ? 0.23 : 0.15), 0.54)
             stroke(rings, ink.opacity(xray ? 0.28 : 0.44), xray ? 0.65 : 0.55)
         }
-        stroke(shell, tint.opacity(0.34), detail ? 4.0 : 5.0)
+        stroke(shell, tint.opacity(Light.mid), detail ? 4.0 : 5.0)
         stroke(shell, ink, detail ? 1.35 : 2.8)
     }
 
@@ -420,7 +422,7 @@ private struct ScanDrawing {
             let radius: CGFloat = 9.5 + cos(3 * a)
             let curl = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
             context.fill(curl, with: .color(glass.opacity(xray ? 0.62 : 0.94)))
-            stroke(curl, ink.opacity(0.8), detail ? 1.2 : 2.5)
+            stroke(curl, ink.opacity(Light.full), detail ? 1.2 : 2.5)
             if detail {
                 var ridge = Path()
                 ridge.addArc(center: center, radius: radius * 0.63, startAngle: .degrees(170), endAngle: .degrees(300), clockwise: false)
@@ -439,61 +441,81 @@ private struct ScanDrawing {
         let socket = loop { a in eye(11.2 * cos(a), 9.8 * sin(a) - 1.3 * cos(a)) }
         if xray || person == .crop || person == .bob {
             context.fill(socket, with: .color(glass.opacity(xray ? 0.94 : 0.58)))
-            stroke(socket, tint.opacity(0.4), detail ? 4.8 : 3.8)
+            stroke(socket, tint.opacity(Light.mid), detail ? 4.8 : 3.8)
             stroke(socket, ink, detail ? 1.4 : 2.4)
             if detail && xray {
                 let arch = line(eye(-10, -6), eye(-5, -11), eye(5, -13), eye(13, -9), eye(14, -1),
                                 eye(12, 7), eye(7, 10), eye(4, 15), eye(0, 17))
-                stroke(arch, ink.opacity(0.84), 1.25)
+                stroke(arch, ink.opacity(Light.full), 1.25)
             }
         }
+        let mood = portrait.eyes.mood
         var brow = Path()
-        brow.move(to: eye(-8, -11))
-        let lift: CGFloat = (sign == -1 && (person == .wave || person == .curls)) ? 3.5 : 0
-        brow.addQuadCurve(to: eye(9, -10 - lift), control: eye(2, -15 - lift))
-        stroke(brow, xray ? tint : glass, detail ? 2.1 : 3.2)
+        let cocked: CGFloat = mood.frown == 0 && sign == -1 && (person == .wave || person == .curls) ? 2.5 : 0
+        let lift = cocked + mood.brow * 3.4, drop = mood.frown * 7
+        brow.move(to: eye(-9, -11 - lift + drop))
+        brow.addQuadCurve(to: eye(9, -10 - lift), control: eye(1, -15.5 - lift + drop * 0.6))
+        stroke(brow, glass, detail ? 4.4 : 6)
+        stroke(brow, ink, detail ? 2.6 : 4.2)
         let open = max(0, min(1, openness))
-        let eyes = portrait.eyes
-        if eyes == .arcs || open < 0.16 {
+        if mood.shut || open < 0.16 {
             var lid = Path()
-            lid.move(to: eye(-5, 0))
-            lid.addQuadCurve(to: eye(5, 0), control: eye(0, -open * 6))
-            stroke(lid, glass, 4.6)
-            stroke(lid, ink, 2.5)
+            lid.move(to: eye(-6.5, 2.2))
+            lid.addQuadCurve(to: eye(6.5, 2.2), control: eye(0, mood.shut ? -8.5 : -open * 6))
+            stroke(lid, glass, detail ? 5 : 6.4)
+            stroke(lid, ink, detail ? 2.7 : 4)
             return
         }
-        let rx: CGFloat = eyes == .bars ? 2.8 : (eyes == .loops ? 5.2 : 4.3)
-        let ry: CGFloat = (eyes == .bars ? 6.5 : rx) * open
+        let rx: CGFloat = (mood.lids > 1 ? 6 : 4.8) * (detail ? 1 : 1.15)
+        let ry = rx * open
         let iris = loop { a in eye(rx * cos(a), ry * sin(a), 0.5) }
         stroke(iris, glass, detail ? 2.6 : 3.7)
         context.fill(iris, with: .color(ink))
-        if eyes == .loops {
-            let pupil = loop { a in eye(rx * 0.62 * cos(a), ry * 0.62 * sin(a), 1) }
-            context.fill(pupil, with: .color(glass))
+        if mood.lids > 1 {
+            context.fill(loop { a in eye(rx * 0.58 * cos(a), ry * 0.58 * sin(a), 1) }, with: .color(glass))
+            context.fill(loop { a in eye(rx * 0.24 * cos(a), ry * 0.24 * sin(a), 1.2) }, with: .color(ink))
+        } else if mood.lids < 1 {
+            // The lid is glass over the light of the eye, with its edge drawn. Frowning slants it inwards.
+            let cut = -ry + 2 * ry * (1 - mood.lids), slant = mood.frown * 2.4
+            let shade = line(eye(-rx - 1.5, cut + slant, 1.4), eye(rx + 1.5, cut - slant, 1.4),
+                             eye(rx + 1.5, -ry - 2, 1.4), eye(-rx - 1.5, -ry - 2, 1.4))
+            context.fill(shade, with: .color(glass))
+            stroke(line(eye(-rx - 1, cut + slant, 1.5), eye(rx + 1, cut - slant, 1.5)), ink, detail ? 2 : 3.2)
         }
     }
 
+    /// The jaw is what moves on a skull: it drops to speak or laugh, and closes tight to concentrate.
     private func maxilla() {
+        let mood = portrait.eyes.mood
+        let drop = mood.parted * 5, curl = mood.smile * 2.4
         for s: CGFloat in [-1, 1] {
             func bone(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CGPoint { p(s * x * width, y, z) }
             let jaw = line(bone(29, 56, 11), bone(24, 66, 13), bone(23, 74, 14),
-                           bone(14, 84, 21), bone(8, 87, 24), bone(0, 88, 25))
-            stroke(jaw, tint.opacity(0.32), 5)
+                           bone(14, 84 + drop * 0.6, 21), bone(8, 87 + drop * 0.7, 24), bone(0, 88 + drop * 0.7, 25))
+            stroke(jaw, tint.opacity(Light.low), 5)
             stroke(jaw, ink, detail ? 1.75 : 3)
             let cheek = line(bone(27, 52, 16), bone(24, 58, 23), bone(16, 61, 27),
                              bone(12, 69, 28), bone(6, 70, 31), bone(0, 70, 32))
-            stroke(cheek, ink.opacity(0.85), detail ? 1.6 : 2.8)
+            stroke(cheek, ink.opacity(Light.full), detail ? 1.6 : 2.8)
             let nasal = line(bone(0, 53, 34), bone(5, 63, 34), bone(3, 65, 34), bone(0, 64, 35))
             context.fill(nasal, with: .color(glass))
             stroke(nasal, ink, detail ? 1.35 : 2.3)
-            stroke(line(bone(0, 77, 31), bone(7, 77, 30), bone(12, 75, 27)), ink, detail ? 1.3 : 2.2)
+            if mood.parted > 0.5 {
+                let wide: CGFloat = mood.smile > 0.5 ? 13 : 7
+                let gap = line(bone(0, 74.5, 32), bone(wide * 0.6, 74.5 - curl * 0.3, 31), bone(wide, 74 - curl, 28),
+                               bone(wide * 0.7, 77 + drop, 29), bone(0, 78 + drop, 30))
+                context.fill(gap, with: .color(glass))
+                stroke(gap, ink, detail ? 1.3 : 2.6)
+            } else {
+                stroke(line(bone(0, 77, 31), bone(7, 77 - curl * 0.4, 30), bone(13, 76 - curl, 27)), ink, detail ? 1.6 : 3)
+            }
             if detail {
                 for i in 0..<4 {
                     let x = 1.5 + 3 * CGFloat(i)
                     let z = 31 - x * x * 0.03
                     let h = 72 - x * x * 0.012
                     stroke(line(bone(x, h - 1, z), bone(x, h + 1.5, z)), ink, 2.25)
-                    stroke(line(bone(x, h + 3, z), bone(x, h + 4.5, z)), ink.opacity(0.72), 2)
+                    stroke(line(bone(x, h + 3 + drop, z), bone(x, h + 4.5 + drop, z)), ink.opacity(Light.strong), 2)
                 }
                 stroke(line(bone(17, 66, 23), bone(15, 76, 24), bone(10, 81, 25), bone(0, 83, 27)), tint, 0.9)
             }
@@ -502,22 +524,31 @@ private struct ScanDrawing {
 
     private func expression() {
         let nose = line(p(-1, 48, 32), p(-5, 61, 35), p(0, 64, 39), p(5, 62, 35))
-        context.fill(nose, with: .color(glass.opacity(0.62)))
+        context.fill(nose, with: .color(glass.opacity(Light.half)))
         stroke(nose, ink, detail ? 1.6 : 2.5)
         if person == .crop {
             let moustache = line(p(-14, 71, 27), p(-7, 66, 31), p(7, 66, 31), p(14, 71, 27), p(0, 72, 32))
             context.fill(moustache, with: .color(glass))
         }
+        let mood = portrait.eyes.mood
+        let lit = person == .beard ? ink : glass
+        let corner = 73 - mood.smile * 4
         var smile = Path()
-        smile.move(to: p(-11, 71, 27))
-        smile.addQuadCurve(to: p(11, 70, 27), control: p(0, 76, 34))
-        if person == .wave || person == .curls {
-            smile.addQuadCurve(to: p(-11, 71, 27), control: p(0, 85, 32))
-            context.fill(smile, with: .color(ink))
+        if mood.parted > 0.5 {
+            let grin = mood.smile > 0.5
+            let w: CGFloat = grin ? 13 : 5.5
+            smile.move(to: p(-w, corner, 27))
+            smile.addQuadCurve(to: p(w, corner, 27), control: p(0, grin ? 73 : 65, 34))
+            smile.addQuadCurve(to: p(-w, corner, 27), control: p(0, grin ? 89 : 86, 32))
+            context.fill(smile, with: .color(grin ? ink : glass))
+            stroke(smile, grin ? glass : ink, detail ? 1.9 : 3)
+        } else {
+            smile.move(to: p(-11, corner, 27))
+            smile.addQuadCurve(to: p(11, corner - mood.frown, 27), control: p(0, 73 + mood.smile * 8, 34))
+            stroke(smile, lit, detail ? 2.4 : 4.2)
         }
-        stroke(smile, person == .beard ? ink : glass, detail ? 1.9 : 3.5)
         if detail {
-            stroke(line(p(-5, 80, 27), p(0, 81, 28), p(5, 80, 27)), ink.opacity(0.6), 1.25)
+            stroke(line(p(-5, 85, 25), p(0, 86, 26), p(5, 85, 25)), ink.opacity(Light.half), 1.25)
         }
     }
 }

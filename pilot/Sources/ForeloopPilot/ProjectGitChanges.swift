@@ -1,5 +1,6 @@
 import ForeloopCore
 import Foundation
+import SwiftUI
 
 struct ProjectGitChanges: Sendable {
     let files: [String: String]
@@ -154,5 +155,19 @@ struct ProjectGitChanges: Sendable {
                                         environment: environment, limit: 2_000_000, deadline: deadline),
               exitCodes.contains(result.code) else { return nil }
         return result.bytes
+    }
+}
+
+/// One file's Git state as a word, at the end of its row.
+struct GitStateLabel: View {
+    @Environment(\.workspaceStyle) private var style
+    let code: String
+
+    var body: some View {
+        let state = GitFileState(code: code)
+        Text(verbatim: InterfaceLanguage.text(state.rawValue))
+            .font(style.uiFont(.label)).lineLimit(1).fixedSize()
+            .foregroundStyle(state.needsCare ? style.alert : style.secondary)
+            .help(InterfaceLanguage.format("Git status %@", code))
     }
 }

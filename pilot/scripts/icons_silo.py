@@ -434,6 +434,37 @@ def build_all_silo():
         "duotone": [("dither", receiver), stroke(receiver + inner, 1.55), stroke(outer, 1.55, 0.7)],
     }
 
+    # The speaker is a register key with square wavefronts. Muted, the fronts give way to a cross.
+    horn = poly([(2.6, 8.6), (6.8, 8.6), (12.2, 3.8), (12.2, 20.2), (6.8, 15.4), (2.6, 15.4)])
+    near = open_path((15, 8.6), (16.6, 10.2), (16.6, 13.8), (15, 15.4))
+    far = open_path((17.8, 5.2), (21, 8.4), (21, 15.6), (17.8, 18.8))
+    cross = line_path(15.2, 9, 21.2, 15) + line_path(21.2, 9, 15.2, 15)
+    icons["volume-2"] = {
+        "line": [stroke(horn + near + far)],
+        "solid": [("fill", horn), stroke(near + far, 2)],
+        "duotone": [("dither", horn), stroke(horn + near, 1.55), stroke(far, 1.55, 0.7)],
+    }
+    icons["volume-x"] = {
+        "line": [stroke(horn + cross)],
+        "solid": [("fill", horn), stroke(cross, 2.1)],
+        "duotone": [("dither", horn), stroke(horn + cross, 1.6)],
+    }
+    # A chamfered capsule in an open yoke. Muted, its grille empties and a cross stands beside it.
+    capsule = chamfer_rect(8.4, 2.6, 7.2, 11.6, 1.8)
+    slots = line_path(10.4, 6.4, 13.6, 6.4) + line_path(10.4, 9.2, 13.6, 9.2)
+    yoke = open_path((4.6, 10.6), (4.6, 14), (8, 17.4), (16, 17.4), (19.4, 14), (19.4, 10.6)) + line_path(12, 17.4, 12, 21.2) + line_path(8, 21.2, 16, 21.2)
+    strike = line_path(3.4, 3.4, 20.6, 20.6)
+    icons["mic"] = {
+        "line": [stroke(capsule + yoke), stroke(slots, 0.85)],
+        "solid": [stroke(yoke, 1.95), cutout(capsule, rect(10.2, 5.8, 3.6, 1.2) + rect(10.2, 8.6, 3.6, 1.2))],
+        "duotone": [("dither", capsule), stroke(capsule + yoke, 1.55), stroke(slots, 1)],
+    }
+    icons["mic-off"] = {
+        "line": [stroke(capsule + yoke, 1.2, 0.5), stroke(strike, 1.9)],
+        "solid": [stroke(yoke + capsule, 1.6, 0.5), stroke(strike, 2.5)],
+        "duotone": [("dither", capsule), stroke(yoke + capsule, 1.2, 0.5), stroke(strike, 2.1)],
+    }
+
     if icons.keys() != set(ALL_ICONS):
         raise ValueError(f"One Silo inventory differs: {set(ALL_ICONS) ^ icons.keys()}")
     return icons

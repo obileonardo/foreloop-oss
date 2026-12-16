@@ -46,7 +46,7 @@ struct WorkspaceLayouts: View {
     private func severance(height: CGFloat) -> some View {
         let roomy = WindowChrome.severanceRoomy(height: height)
         let bezel = WindowChrome.severanceBezel(roomy: roomy)
-        return SeveranceScreen(model: model, style: style, switchKeys: model.spaceSwitchKeys, roomy: roomy) {
+        return SeveranceScreen(model: model, style: style, roomy: roomy) {
             TerminalSlot()
         }
         .padding(.horizontal, bezel.sides)
@@ -80,7 +80,7 @@ struct TerminalWell: View {
                     GeometryReader { geo in
                         Image(nsImage: image).resizable().scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height).clipped()
-                            .overlay(style.terminal.opacity(0.52))
+                            .overlay(style.terminal.opacity(Light.half))
                     }
                 } else if style.chrome != .siloRegister, style.look.preset == .midnightGlass,
                           style.look.showBackgroundGradient != false, !reduceTransparency {
@@ -88,7 +88,7 @@ struct TerminalWell: View {
                     // In Midnight Glass, layer Sable's top-left cobalt wash over the frosted terminal well while
                     // letting bottom-right settle to `#0D0F18` so text contrast stays >= 14:1 everywhere.
                     ZStack {
-                        TerminalGlass().overlay(style.terminal.opacity(0.86))
+                        TerminalGlass().overlay(style.terminal.opacity(Light.full))
                         if style.chrome == .controlPanel, let wellGlow = tones.wellGlow, tones.wellGlowOpacity > 0 {
                             RadialGradient(
                                 colors: [Color(hex: wellGlow).opacity(tones.wellGlowOpacity), .clear],
@@ -114,18 +114,18 @@ struct LayoutSectionHeader<Detail: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Gap.close) {
                 CapsaGlyph(icon: glyph, style: style.look.icons, size: 14)
                     .foregroundStyle(style.secondary)
-                instrumentLabel(name, style: style)
+                FieldLabel(name)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+                Spacer(minLength: Gap.close)
                 detail
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, style.gaps.group)
             .frame(height: 33)
             .background(style.consoleReadout)
-            Rectangle().fill(style.border).frame(height: 1)
+            WorkspaceRule(.frame)
         }
     }
 }
@@ -155,14 +155,14 @@ struct CompactMeters: View {
         let limit = model.usageWarningPercent.map(Double.init)
         let contextLeft = model.activeContext?.usedPercent.map { max(0, min(100, 100 - $0)) }
         return VStack(spacing: 0) {
-            Rectangle().fill(style.rim).frame(height: 1).accessibilityHidden(true)
+            WorkspaceRule(.frame)
             if model.showInlineMeters {
                 InlineMeters(model: model, style: style)
-                Rectangle().fill(style.rim).frame(height: 1).accessibilityHidden(true)
+                WorkspaceRule(.frame)
             }
             HStack(spacing: 0) {
                 Button { model.showInlineMeters.toggle() } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Gap.close) {
                         CapsaGlyph(icon: .activity, style: style.look.icons, size: 13)
                             .foregroundStyle(style.mist)
                         PilotKey(text: "Meters", color: style.mist)
@@ -170,49 +170,44 @@ struct CompactMeters: View {
                             .foregroundStyle(style.secondary)
                             .rotationEffect(model.showInlineMeters ? .degrees(180) : .zero)
                     }
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
+                    .padding(.horizontal, Gap.close)
+                    .frame(height: Height.small)
                     .background(meterFocused ? style.elevated : .clear)
                     .overlay {
-                        Rectangle().strokeBorder(meterFocused ? style.focus : style.bracket, lineWidth: meterFocused ? 2 : 1)
+                        Rectangle().strokeBorder(meterFocused ? style.focus : style.bracket, lineWidth: meterFocused ? LineWeight.strong : LineWeight.rule)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($meterFocused)
                 .focusEffectDisabled()
-                .accessibilityLabel("Meters")
-                .accessibilityValue(model.showInlineMeters ? "Expanded" : "Collapsed")
+                .accessibilityLabel(InterfaceLanguage.text("Meters"))
+                .accessibilityValue(InterfaceLanguage.text(model.showInlineMeters ? "Expanded" : "Collapsed"))
 
                 if let memory = model.activeMemory {
-                    PilotDot(style: style, spacing: 10)
+                    PilotDot(style: style, spacing: Gap.inside)
                     pilotInlineReading("RAM", memory.percentText, warns: memory.pressure == .critical)
-                        .accessibilityLabel("Memory")
+                        .accessibilityLabel(InterfaceLanguage.text("Memory"))
                         .accessibilityValue(memory.spoken)
                 }
                 if let short = windows.short {
                     let warns = limit.map { short.quotaPercent >= $0 } ?? false
-                    PilotDot(style: style, spacing: 10)
+                    PilotDot(style: style, spacing: Gap.inside)
                     pilotInlineReading(PilotQuota.label(short.windowMinutes), "\(Int(short.quotaPercent.rounded(.toNearestOrEven)))%", warns: warns)
                 }
                 if let long = windows.long {
                     let warns = limit.map { long.quotaPercent >= $0 } ?? false
-                    PilotDot(style: style, spacing: 10)
+                    PilotDot(style: style, spacing: Gap.inside)
                     pilotInlineReading(PilotQuota.label(long.windowMinutes), "\(Int(long.quotaPercent.rounded(.toNearestOrEven)))%", warns: warns)
                 }
                 if let left = contextLeft {
-                    PilotDot(style: style, spacing: 10)
-                    pilotInlineReading("Context left", "\(Int(left.rounded()))%", warns: left <= 10)
+                    PilotDot(style: style, spacing: Gap.inside)
+                    pilotInlineReading(InterfaceLanguage.text("Context left"), "\(Int(left.rounded()))%", warns: left <= 10)
                 }
-                Spacer(minLength: 8)
-                if model.canRefreshUsage {
-                    WorkspaceIconButton(icon: .refresh, label: "Refresh usage", style: style, size: 22) {
-                        model.refreshUsage()
-                    }
-                }
+                Spacer(minLength: Gap.close)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.horizontal, Gap.inside)
+            .frame(height: Height.large)
             .background(style.rail)
         }
     }
@@ -221,15 +216,15 @@ struct CompactMeters: View {
     /// ink (D-043).
     private func pilotInlineReading(_ key: String, _ value: String, warns: Bool) -> some View {
         let ink = warns ? Color(hex: style.pilot.alertInk) : style.ink
-        return HStack(spacing: 5) {
+        return HStack(spacing: Gap.tight) {
             if warns { CapsaGlyph(icon: .alert, style: style.look.icons, size: 9) }
             PilotKey(text: key, color: warns ? ink : style.mist, size: 10)
             Text(verbatim: value)
-                .font(PilotType.value(11, weight: warns ? .semibold : .medium))
+                .font(PilotType.value(.label, weight: warns ? .semibold : .medium))
                 .lineLimit(1)
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, warns ? 5 : 0)
+        .padding(.horizontal, warns ? Gap.tight : 0)
         .frame(height: 18)
         .background(warns ? style.alert : .clear)
         .accessibilityElement(children: .ignore)
@@ -239,48 +234,48 @@ struct CompactMeters: View {
 
     private var standardBar: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(style.border).frame(height: 1)
+            WorkspaceRule(.frame)
             if model.showInlineMeters {
                 InlineMeters(model: model, style: style)
-                Rectangle().fill(style.border).frame(height: 1)
+                WorkspaceRule(.frame)
             }
             HStack {
                 Button { model.showInlineMeters.toggle() } label: {
                     let controlPanel = style.chrome == .controlPanel
-                    HStack(spacing: 6) {
+                    HStack(spacing: Gap.close) {
                         CapsaGlyph(icon: .activity, style: style.look.icons, size: 14)
-                        Text("Meters")
+                        Text(InterfaceLanguage.text("Meters"))
                             .textCase(controlPanel ? .uppercase : nil)
-                            .font(controlPanel ? style.uiFont(size: 10.5, weight: .semibold) : .system(size: 11.5, weight: .medium))
-                            .tracking(controlPanel ? 0.85 : 0)
+                            .font(controlPanel ? style.uiFont(.label, weight: .semibold) : .system(size: 11.5, weight: .medium))
+                            .tracking(controlPanel ? Tracking.caps : 0)
                         CapsaGlyph(icon: .chevron, style: style.look.icons, size: 12)
                             .rotationEffect(model.showInlineMeters ? .degrees(180) : .zero)
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, Gap.close)
                     .frame(height: 24)
                     .background(meterFocused ? style.elevated : .clear,
                                 in: .rect(cornerRadius: style.controlRadius))
                     .overlay {
                         RoundedRectangle(cornerRadius: style.ringRadius())
-                            .strokeBorder(meterFocused ? style.focus : .clear, lineWidth: 1.5)
+                            .strokeBorder(meterFocused ? style.focus : .clear, lineWidth: LineWeight.strong)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($meterFocused)
                 .focusEffectDisabled()
-                .accessibilityValue(model.showInlineMeters ? "Expanded" : "Collapsed")
+                .accessibilityValue(InterfaceLanguage.text(model.showInlineMeters ? "Expanded" : "Collapsed"))
                 if model.activeSpaceReadsUsage {
-                    WorkspaceIconButton(icon: .refresh, label: "Refresh usage", style: style, size: 24) {
+                    WorkspaceIconButton(icon: .refresh, label: "Refresh usage", size: .small) {
                         model.refreshUsage()
                     }
                     .disabled(!model.canRefreshUsage)
                 }
                 Spacer(minLength: 0)
             }
-            .font(style.uiFont(size: 11.5, weight: .medium))
+            .font(style.uiFont(.label, weight: .medium))
             .foregroundStyle(style.secondary)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Gap.inside)
             .frame(height: 32)
             .background(style.chrome == .controlPanel ? style.panelFill : style.sidebar)
         }
@@ -295,8 +290,11 @@ extension PilotModel {
         guard count > 1, let first = keys.first,
               keys.enumerated().allSatisfy({ Set($1.modifiers) == Set(first.modifiers) && $1.key == String($0 + 1) })
         else { return shortcut(.commandPalette).label }
-        return String(first.label.dropLast()) + "1–\(count)"
+        return String(first.label.dropLast()) + "1-\(count)"
     }
+
+    /// The footer's hint, worded the same in every layout.
+    var spaceSwitchHint: String { InterfaceLanguage.format("%@ switch Space", spaceSwitchKeys) }
 
     /// The program the active Space runs, by its binary's name.
     var activeProgramName: String {

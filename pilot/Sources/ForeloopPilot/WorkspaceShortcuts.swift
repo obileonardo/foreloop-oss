@@ -11,6 +11,8 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable {
     case newTab, splitRight, splitBelow, closePane, history, search, projects, openFolder, instruments, settings, looks, quickTerminal
 
     case previousTab, nextTab
+    /// The pages in the header, in the order their keys stand.
+    case agents, channels, work, activity
 
     var id: Self { self }
     static let spaceCommands: [Self] = [.shell, .codex, .antigravity, .claude, .gemini, .mistral, .grok, .openClaw]
@@ -20,8 +22,8 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable {
     func resolvedShortcut(overrides: [String: TerminalShortcut]) -> TerminalShortcut {
         if let saved = overrides[rawValue], saved.isValid { return saved }
         let fallback = defaultShortcut
-        // Preserve saved bindings from versions before tab cycling.
-        if self == .previousTab || self == .nextTab,
+        // Preserve saved bindings from versions before tab cycling and before the pages had keys.
+        if self == .previousTab || self == .nextTab || place != nil,
            overrides.values.contains(where: { $0.isValid && $0.usesSameKeys(as: fallback) }) {
             return TerminalShortcut(keyCode: .max, key: "", modifiers: [])
         }
@@ -63,6 +65,10 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable {
         case .settings: "Settings"
         case .looks: "Looks"
         case .quickTerminal: "Quick Terminal"
+        case .agents: "Agents"
+        case .channels: "Channels"
+        case .work: "Work"
+        case .activity: "Activity"
         }
     }
 
@@ -101,6 +107,10 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable {
         case .settings: return key(kVK_ANSI_Comma, ",")
         case .looks: return key(kVK_ANSI_Comma, ",", [.shift, .command])
         case .quickTerminal: return key(kVK_ANSI_Grave, "`", [.control, .option])
+        case .agents: return key(kVK_ANSI_1, "1", [.option, .command])
+        case .channels: return key(kVK_ANSI_2, "2", [.option, .command])
+        case .work: return key(kVK_ANSI_3, "3", [.option, .command])
+        case .activity: return key(kVK_ANSI_4, "4", [.option, .command])
         }
     }
 
@@ -130,9 +140,16 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable {
         case .settings: model.toggleSettings()
         case .looks: model.showThemeInspector.toggle()
         case .quickTerminal: model.toggleQuickTerminal()
+        case .agents, .channels, .work, .activity:
+            // The same key goes there and comes back.
+            guard let page = place?.page else { return }
+            if model.workspaceSheet == page { model.workspaceSheet = nil } else { model.showWorkspacePage(page) }
         case .shell, .codex, .antigravity, .claude, .gemini, .mistral, .grok, .openClaw: break
         }
     }
+
+    /// The page this command opens. These work over a page too, so the keyboard moves between them as the header does.
+    var place: WorkspacePlace? { WorkspacePlace.allCases.first { $0.command == self } }
 
     var switchesSpace: Bool {
         self == .previousSpace || self == .nextSpace || Self.spaceCommands.contains(self)

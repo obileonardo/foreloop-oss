@@ -7,6 +7,9 @@ private enum SeveranceBinBarMetrics {
     static let plateHeight: CGFloat = 28
     static let meterHeight: CGFloat = 14
     static let gap: CGFloat = 5
+    /// How far the meter's middle hangs below its ends, and how far the terminal face's digits sit above their line's middle.
+    static let meterSag: CGFloat = 1.2
+    static let figureDrop: CGFloat = 0.6
     static let height = plateHeight + gap + meterHeight
     static let focusOutset: CGFloat = 3
 }
@@ -49,8 +52,11 @@ struct SeveranceBinBar: View {
             let gap: CGFloat = 10
             let ring = SeveranceBinBarMetrics.focusOutset
             let available = rowWidth - 2 * ring
-            let explore = min(200, max(132, (available + gap) / CGFloat(spaces.count + 1) - gap))
-            let layout = SpaceKeyWidths(available: available - explore - gap, count: spaces.count, minimum: 128, gap: gap)
+            let share = (available + gap) / CGFloat(spaces.count + 1) - gap
+            // Where the bins would be squeezed the last one becomes a plain plus, so every Space keeps its name.
+            let short = share < 148
+            let explore = short ? SeveranceBinBarMetrics.height : min(200, share)
+            let layout = SpaceKeyWidths(available: available - explore - gap, count: spaces.count, minimum: 116, gap: gap)
             HStack(spacing: gap) {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
@@ -96,7 +102,7 @@ struct SeveranceBinBar: View {
                         }
                     }
                 }
-                SeveranceRectExploreBin(ink: ink, line: line, secondary: secondary, focus: focus, icons: icons,
+                SeveranceRectExploreBin(ink: ink, line: line, secondary: secondary, focus: focus, icons: icons, short: short,
                                          action: model.showExploreAgents)
                     .frame(width: explore)
                     .onGlassArc(sag: sag, rowWidth: rowWidth)
@@ -133,7 +139,7 @@ private struct SeveranceRectBin: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: SeveranceBinBarMetrics.gap) {
-                HStack(spacing: 7) {
+                HStack(spacing: Gap.close) {
                     // The maker's mark in the plate's ink; a dot under it while a session runs.
                     SpaceMark(spaceID: space.id, size: 12, iconStyle: icons)
                         .overlay(alignment: .bottom) {
@@ -142,20 +148,20 @@ private struct SeveranceRectBin: View {
                             }
                         }
                     Text(space.definition.name.uppercased())
-                        .font(SeveranceFace.font(12))
-                        .tracking(0.9)
+                        .font(SeveranceFace.font(.label))
+                        .tracking(Tracking.caps)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
                 .foregroundStyle(selected ? canvas : installed ? ink : secondary)
-                .padding(.leading, 9)
-                .padding(.trailing, space.attention == nil ? 6 : 18)
+                .padding(.leading, Gap.close)
+                .padding(.trailing, space.attention == nil ? Gap.close : DesignScale.severance.gaps.group)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: SeveranceBinBarMetrics.plateHeight)
                 .background(selected ? (flashing ? focus : ink) : .clear, in: CRTCurvedBox(bow: -1.4, cornerRadius: binCorner))
                 .overlay {
                     CRTCurvedBox(bow: -1.4, cornerRadius: binCorner)
-                        .stroke(selected || hovered ? ink : line, lineWidth: 1)
+                        .stroke(selected || hovered ? ink : line, lineWidth: LineWeight.rule)
                 }
                 .overlay { selectionGlow }
                 .anchorPreference(key: SeveranceBinPlatesKey.self,
@@ -165,8 +171,8 @@ private struct SeveranceRectBin: View {
             .overlay {
                 if focused {
                     CRTCurvedBox(bow: -1.2, cornerRadius: binCorner)
-                        .stroke(focus, lineWidth: 1.5)
-                        .padding(-SeveranceBinBarMetrics.focusOutset + 0.75)
+                        .stroke(focus, lineWidth: LineWeight.frame)
+                        .padding(-SeveranceBinBarMetrics.focusOutset + LineWeight.rule)
                 }
             }
             .contentShape(Rectangle())
@@ -174,8 +180,8 @@ private struct SeveranceRectBin: View {
         .buttonStyle(.plain)
         .focused($focused)
         .onHover { hovered = $0 }
-        .accessibilityLabel("\(space.definition.name) Space")
-        .accessibilityValue((space.turnInProgress ? "Working · " : "") + spaceStatusLabel(space, reading))
+        .accessibilityLabel(InterfaceLanguage.format("%@ Space", space.definition.name))
+        .accessibilityValue((space.turnInProgress ? InterfaceLanguage.text("Working") + " · " : "") + spaceStatusLabel(space, reading))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onChange(of: space.promptsSent) {
             guard selected, reduceMotion || SeveranceBinLid.probe?.reduced == true else { return }
@@ -190,36 +196,42 @@ private struct SeveranceRectBin: View {
     private var selectionGlow: some View {
         // The plate and its text switch immediately. Only the light around the plate eases in.
         CRTCurvedBox(bow: -1.4, cornerRadius: binCorner)
-            .stroke(ink, lineWidth: 2)
+            .stroke(ink, lineWidth: LineWeight.strong)
             .blur(radius: 3)
-            .opacity(selected ? 0.65 * glow : 0)
-            .animation(reduceMotion || glow == 0 ? nil : .easeOut(duration: 0.22), value: selected)
+            .opacity(selected ? Light.strong * glow : 0)
+            .animation(reduceMotion || glow == 0 ? nil : WorkspaceMotion.enter(MotionStep.state), value: selected)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
-    /// An outlined bar filled from the left by the quota used (or, in Shell, this Mac's memory), with the value inside.
+    /// The bin's own bar: what the quota has used (or, in Shell, this Mac's memory), and its value in a cell of its own,
+    /// so the fill never runs under the figures.
     private var meter: some View {
-        GeometryReader { geometry in
-            let fraction = min(1, max(0, (reading?.percent ?? 0) / 100))
-            let fill = geometry.size.width * fraction
-            let label = reading.map { ($0.stale ? "STALE " : "") + $0.shortText } ?? "--"
-            let text = Text(label).font(SeveranceFace.font(11))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.trailing, 8)
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
-            // Keep the value stationary. Reverse only the portion crossed by the fill.
-            ZStack(alignment: .leading) {
-                text.foregroundStyle(reading == nil ? secondary : ink)
-                // Extend the fill to the lower arc, beyond the rectangular text bounds.
-                Rectangle().fill(ink).frame(width: fill).padding(.vertical, -1.2)
-                text.foregroundStyle(canvas)
-                    .mask(alignment: .leading) { Rectangle().frame(width: fill) }
+        let label = reading.map { ($0.stale ? InterfaceLanguage.text("Stale").uppercased() + " " : "") + $0.shortText }
+        return HStack(spacing: 0) {
+            GeometryReader { geometry in
+                // Extend the fill to the lower arc, beyond the rectangular bounds.
+                Rectangle().fill(ink).frame(width: geometry.size.width * min(1, max(0, (reading?.percent ?? 0) / 100)))
+                    .padding(.vertical, -LineWeight.rule)
             }
-            .clipShape(CRTCurvedBox(bow: -1.2, cornerRadius: binCorner))
-            .overlay { CRTCurvedBox(bow: -1.2, cornerRadius: binCorner).stroke(line, lineWidth: 1) }
+            if let label {
+                Rectangle().fill(line).frame(width: LineWeight.rule)
+                Text(label).font(SeveranceFace.font(.label)).foregroundStyle(ink).lineLimit(1).fixedSize()
+                    .padding(.horizontal, Gap.tight + Gap.hair)
+                    .visualEffect { content, proxy in
+                        // The bar sags between its ends, so the figures sit on its curve where they stand and lean with it.
+                        let bar = max(1, proxy.bounds(of: .named("severanceMeter"))?.width ?? proxy.size.width)
+                        let along = min(1, max(0, proxy.frame(in: .named("severanceMeter")).midX / bar))
+                        return content
+                            .rotationEffect(.radians(4 * SeveranceBinBarMetrics.meterSag * (1 - 2 * along) / bar))
+                            .offset(y: 4 * SeveranceBinBarMetrics.meterSag * along * (1 - along) + SeveranceBinBarMetrics.figureDrop)
+                    }
+            }
         }
+        .frame(maxWidth: .infinity)
+        .coordinateSpace(.named("severanceMeter"))
+        .clipShape(CRTCurvedBox(bow: -SeveranceBinBarMetrics.meterSag, cornerRadius: binCorner))
+        .overlay { CRTCurvedBox(bow: -SeveranceBinBarMetrics.meterSag, cornerRadius: binCorner).stroke(reading == nil ? line.opacity(Light.half) : line, lineWidth: LineWeight.rule) }
         .frame(height: SeveranceBinBarMetrics.meterHeight)
         .accessibilityHidden(true)
     }
@@ -232,30 +244,33 @@ private struct SeveranceRectExploreBin: View {
     let secondary: Color
     let focus: Color
     let icons: WorkspaceLook.IconStyle
+    let short: Bool
     let action: () -> Void
     @State private var hovered = false
     @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                CapsaGlyph(icon: .plus, style: icons, size: 12)
-                Text(InterfaceLanguage.text("Explore Agents").uppercased())
-                    .font(SeveranceFace.font(12))
-                    .tracking(0.9)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            HStack(spacing: Gap.close) {
+                CapsaGlyph(icon: .plus, style: icons, size: DesignScale.severance.glyphs.control)
+                if !short {
+                    Text(InterfaceLanguage.text("Explore Agents").uppercased())
+                        .font(SeveranceFace.font(.label))
+                        .tracking(Tracking.caps)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
             .foregroundStyle(hovered || focused ? ink : secondary)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Gap.close)
             .frame(maxWidth: .infinity)
             .frame(height: SeveranceBinBarMetrics.height)
             .overlay {
                 CRTCurvedBox(bow: -1.4, cornerRadius: binCorner)
-                    .stroke(hovered ? ink : line, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .stroke(hovered ? ink : line, style: StrokeStyle(lineWidth: LineWeight.rule, dash: [3, 3]))
                 if focused {
                     CRTCurvedBox(bow: -1.4, cornerRadius: binCorner)
-                        .stroke(focus, lineWidth: 1.5)
+                        .stroke(focus, lineWidth: LineWeight.frame)
                         .padding(-SeveranceBinBarMetrics.focusOutset)
                 }
             }
@@ -264,7 +279,7 @@ private struct SeveranceRectExploreBin: View {
         .buttonStyle(.plain)
         .focused($focused)
         .onHover { hovered = $0 }
-        .help("Explore agents: add agents to the bar or install their CLIs")
+        .help(InterfaceLanguage.text("Explore agents: add agents to the bar or install their CLIs"))
         .accessibilityLabel(InterfaceLanguage.text("Explore agents"))
     }
 }
@@ -449,18 +464,18 @@ struct SeveranceBinLid: View {
 
         // Step 2: Glowing data blocks descend into the elevated chamber.
         falling = true
-        withAnimation(.timingCurve(0.42, 0, 0.25, 1, duration: 0.44)) { fall = 1 }
+        withAnimation(WorkspaceMotion.move(0.44)) { fall = 1 }
         do { try await Task.sleep(for: .seconds(0.40)) } catch { return }
 
         // Step 3: Absorb pulse on the inner WO-style progress bar as the blocks vanish inside.
-        withAnimation(.easeOut(duration: 0.14)) { pulseBar = true }
+        withAnimation(WorkspaceMotion.enter(MotionStep.state)) { pulseBar = true }
         do { try await Task.sleep(for: .seconds(0.14)) } catch { return }
 
         withTransaction(quiet) {
             falling = false
             fall = 0
         }
-        withAnimation(.easeOut(duration: 0.16)) { pulseBar = false }
+        withAnimation(WorkspaceMotion.enter(MotionStep.state)) { pulseBar = false }
 
         // Step 4: Slowly glide the inner chamber back down into the bin, then close the doors smoothly.
         withAnimation(Self.closing(0.32)) { riser = 0 }
@@ -479,8 +494,8 @@ struct SeveranceBinLid: View {
         if still { settle() } else { withAnimation(Self.opening(0.38)) { open = 1 } }
     }
 
-    static func opening(_ duration: Double) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: duration) }
-    static func closing(_ duration: Double) -> Animation { .timingCurve(0.65, 0, 0.35, 1, duration: duration) }
+    static func opening(_ duration: Double) -> Animation { WorkspaceMotion.enter(duration) }
+    static func closing(_ duration: Double) -> Animation { WorkspaceMotion.move(duration) }
 }
 
 /// The double-outlined inner MDR chamber (`04` + `WO` progress bar in `sev-meters-show-bins`) that rises smoothly
@@ -502,22 +517,22 @@ private struct SeveranceBinRiser: View {
         let dark = Color(hex: "#021424")
         let halo = Color(hex: SeverancePalette.halo)
 
-        VStack(spacing: 3) {
+        VStack(spacing: Gap.hair) {
             // Top inner cell: two-digit bin index (`04` in the show frame)
             Text(String(format: "%02d", binNumber))
-                .font(SeveranceFace.font(12))
-                .tracking(1.1)
+                .font(SeveranceFace.font(.label))
+                .tracking(Tracking.wide)
                 .foregroundStyle(pulsing ? Color(hex: SeverancePalette.focus) : ink)
                 .frame(maxWidth: .infinity)
                 .frame(height: 16)
                 .background(dark)
-                .overlay(Rectangle().strokeBorder(ink.opacity(0.9), lineWidth: 1))
+                .overlay(Rectangle().strokeBorder(ink.opacity(Light.full), lineWidth: LineWeight.rule))
 
             // Bottom inner cell: 2-letter Space mnemonic + glowing progress fill bar (`WO ████░` style)
-            HStack(spacing: 4) {
+            HStack(spacing: Gap.tight) {
                 Text(code)
-                    .font(SeveranceFace.font(10.5))
-                    .tracking(0.6)
+                    .font(SeveranceFace.font(.label))
+                    .tracking(Tracking.caps)
                     .foregroundStyle(ink)
                     .frame(width: 22, alignment: .leading)
                 GeometryReader { bar in
@@ -526,23 +541,23 @@ private struct SeveranceBinRiser: View {
                         Rectangle()
                             .fill(fill)
                             .frame(width: max(4, bar.size.width * fillFraction))
-                            .shadow(color: halo.opacity((pulsing ? 0.95 : 0.6) * glow), radius: pulsing ? 4 : 2)
+                            .shadow(color: halo.opacity((pulsing ? Light.full : Light.half) * glow), radius: pulsing ? 4 : 2)
                     }
-                    .overlay(Rectangle().strokeBorder(ink.opacity(0.9), lineWidth: 1))
+                    .overlay(Rectangle().strokeBorder(ink.opacity(Light.full), lineWidth: LineWeight.rule))
                 }
                 .frame(height: 12)
             }
-            .padding(.horizontal, 4)
-            .padding(.bottom, 2)
+            .padding(.horizontal, Gap.tight)
+            .padding(.bottom, Gap.hair)
         }
-        .padding(4)
+        .padding(Gap.tight)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
         .background(dark)
         // Double-outlined MDR chamber frame (`sev-meters-show-bins`)
-        .overlay(Rectangle().strokeBorder(ink, lineWidth: 1.2))
-        .overlay(Rectangle().inset(by: 2.5).strokeBorder(ink.opacity(0.65), lineWidth: 0.75))
-        .padding(.horizontal, 7)
+        .overlay(Rectangle().strokeBorder(ink, lineWidth: LineWeight.rule))
+        .overlay(Rectangle().inset(by: 2.5).strokeBorder(ink.opacity(Light.strong), lineWidth: LineWeight.rule))
+        .padding(.horizontal, Gap.close)
         .shadow(color: halo.opacity(0.55 * clamped * glow), radius: 5)
         .modifier(SeveranceRise(progress: clamped, height: Self.height))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -584,22 +599,22 @@ private struct SeverancePromptBlocks: View {
         let baseOffset: CGFloat = intoRiser ? 44 : 0
         let travel = Self.dropWindow + Self.clusterHeight
 
-        VStack(alignment: .center, spacing: 3) {
-            HStack(spacing: 3) {
-                block(width: 7, height: 5, color: ink.opacity(0.85))
+        VStack(alignment: .center, spacing: Gap.hair) {
+            HStack(spacing: Gap.hair) {
+                block(width: 7, height: 5, color: ink.opacity(Light.full))
                 block(width: 11, height: 5, color: bloom)
-                block(width: 6, height: 5, color: ink.opacity(0.75))
+                block(width: 6, height: 5, color: ink.opacity(Light.strong))
                 block(width: 9, height: 5, color: bright)
             }
-            HStack(spacing: 3) {
+            HStack(spacing: Gap.hair) {
                 block(width: 10, height: 5.5, color: bright)
                 block(width: 6, height: 5.5, color: bloom)
                 block(width: 12, height: 5.5, color: ink)
             }
-            HStack(spacing: 3) {
+            HStack(spacing: Gap.hair) {
                 block(width: 8, height: 5, color: bloom)
                 block(width: 13, height: 5, color: bright)
-                block(width: 7, height: 5, color: bloom.opacity(0.9))
+                block(width: 7, height: 5, color: bloom.opacity(Light.full))
             }
         }
         .shadow(color: halo.opacity(0.85 * glow), radius: 4)

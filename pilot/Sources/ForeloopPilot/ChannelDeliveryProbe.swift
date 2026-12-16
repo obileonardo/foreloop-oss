@@ -118,7 +118,7 @@ extension TerminalInteractionProbe {
                     "The quote did not reach the selected agent exactly once")
         model.channelPolicy = .ask
         try await send("@Writer hold @Reader check")
-        guard let pending = model.approvals.first, pending.state == .pending, pending.allowLabel == "Run once" else {
+        guard let pending = model.approvals.first, pending.state == .pending, pending.allowLabel == "Run Once" else {
             throw Failure("Ask First did not wait")
         }
         try await Task.sleep(for: .milliseconds(500))

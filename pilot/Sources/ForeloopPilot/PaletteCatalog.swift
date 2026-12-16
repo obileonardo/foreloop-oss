@@ -5,6 +5,8 @@ import ForeloopCore
 struct PaletteEntry {
     let item: PaletteItem
     var icon: WorkspaceIcon? = nil
+    /// The menu a command sits in.
+    var menu = ""
     let run: @MainActor () -> Void
 }
 
@@ -14,9 +16,9 @@ struct PaletteEntry {
 /// `--probe-command-palette` fails if an enabled menu item has no row here, so the two can't drift apart.
 @MainActor
 enum PaletteCatalog {
-    static func entries(for model: PilotModel, openRemoteHosts: @escaping @MainActor () -> Void) -> [PaletteEntry] {
+    static func entries(for model: PilotModel) -> [PaletteEntry] {
         spaces(model) + layouts(model) + looks(model) + projects(model)
-            + commands(model, openRemoteHosts: openRemoteHosts)
+            + commands(model)
     }
 
     static let spacePrefix = "space."
@@ -30,7 +32,7 @@ enum PaletteCatalog {
         model.barSpaces.map { space in
             let id = space.id
             let item = PaletteItem(id: spacePrefix + id, kind: .space, title: space.definition.name,
-                                   detail: space.terminalStatus.label, keywords: ["space"],
+                                   detail: InterfaceLanguage.text(space.terminalStatus.label), keywords: ["space"],
                                    shortcut: model.spaceShortcut(for: id)?.label ?? "", isCurrent: id == model.activeSpaceID)
             return PaletteEntry(item: item) { model.selectSpace(id: id) }
         }
@@ -38,7 +40,7 @@ enum PaletteCatalog {
 
     private static func layouts(_ model: PilotModel) -> [PaletteEntry] {
         WorkspaceLayout.allCases.map { layout in
-            let item = PaletteItem(id: "layout." + layout.rawValue, kind: .layout, title: layout.name, detail: "Layout",
+            let item = PaletteItem(id: "layout." + layout.rawValue, kind: .layout, title: layout.name, detail: InterfaceLanguage.text("Layout"),
                                    keywords: ["layout"], isCurrent: model.workspaceLayout == layout)
             return PaletteEntry(item: item) { model.selectLayout(layout) }
         }
@@ -51,7 +53,7 @@ enum PaletteCatalog {
             case .paperStudio: ["light"]
             case .monoGrid: ["dark", "mono", "oled"]
             }
-            let item = PaletteItem(id: "look." + preset.rawValue, kind: .look, title: preset.name, detail: "Look",
+            let item = PaletteItem(id: "look." + preset.rawValue, kind: .look, title: preset.name, detail: InterfaceLanguage.text("Look"),
                                    keywords: ["look", "theme", "appearance"] + words,
                                    isCurrent: model.look.preset == preset)
             return PaletteEntry(item: item) { model.selectLook(preset) }
@@ -79,7 +81,7 @@ enum PaletteCatalog {
 
     /// The menu bar's commands in its own order: the Foreloop menu's, Edit's Find, then Spaces, Layout, Terminal,
     /// Workspace and Help. Titles are the menu items' own, without the ellipsis.
-    private static func commands(_ model: PilotModel, openRemoteHosts: @escaping @MainActor () -> Void) -> [PaletteEntry] {
+    private static func commands(_ model: PilotModel) -> [PaletteEntry] {
         func command(_ title: String, _ keywords: [String] = [], key: WorkspaceCommand? = nil, detail: String = "",
                      current: Bool = false, icon: WorkspaceIcon? = nil, id: String? = nil,
                      _ run: @escaping @MainActor () -> Void) -> PaletteEntry {
@@ -96,7 +98,7 @@ enum PaletteCatalog {
                 var item = entry.item
                 let location = InterfaceLanguage.format("%@ menu", InterfaceLanguage.text(menu))
                 item.detail = item.detail.isEmpty ? location : "\(item.detail) \u{00B7} \(location)"
-                return PaletteEntry(item: item, icon: entry.icon, run: entry.run)
+                return PaletteEntry(item: item, icon: entry.icon, menu: menu, run: entry.run)
             }
         }
 
@@ -133,7 +135,7 @@ enum PaletteCatalog {
         list += inMenu("Layout", [
             command("Import or Export Look", ["theme", "file", "iterm", "ghostty"], icon: .upload, model.showLookFileEditor),
         ] + WorkspaceMode.allCases.map { mode in
-            command(mode.name, ["mode", "workspace"], detail: "Workspace mode", current: model.workspaceMode == mode,
+            command(mode.name, ["mode", "workspace"], detail: InterfaceLanguage.text("Workspace mode"), current: model.workspaceMode == mode,
                     icon: .maximize) {
                 model.setWorkspaceMode(mode)
             }
@@ -156,10 +158,10 @@ enum PaletteCatalog {
         ])
         if model.canChangeSpacePair {
             list += inMenu("Terminal", [
-                command("Remote Hosts", ["ssh", "remote"], icon: .terminal, openRemoteHosts),
+                command("Remote Hosts", ["ssh", "remote"], icon: .terminal, model.showRemoteHosts),
             ])
         }
-        if model.activeSpace.tabs.count > 1, model.openWindows.isEmpty {
+        if model.activeSpace.tabs.count > 1, model.terminalIsFree {
             list += inMenu("Terminal", [
                 command("Previous Tab", key: .previousTab) { model.stepTab(forward: false) },
                 command("Next Tab", key: .nextTab) { model.stepTab(forward: true) },
@@ -214,10 +216,10 @@ enum PaletteCatalog {
             command("Project Transcripts", ["transcripts", "sessions"], icon: .file) { model.inspectProject(.projectTranscripts) },
             command("Move Project", ["handoff", "hand off", "agent"], icon: .workflow) { model.showProjectHandoff() },
             command("Skills Library", ["skills"], icon: .skill, model.openSkillLibrary),
-            command("Agents", ["roster", "roles"], icon: .agents, model.showAgents),
-            command("Project Channels", ["channel", "tasks"], icon: .channels) { model.showWorkspacePage(.channels) },
-            command("Project Work", ["project", "tasks", "checkpoints", "versions", "restore"], icon: .layers) { model.showWorkspacePage(.projectWork) },
-            command("Agent Activity", ["subagents", "workers", "all spaces"], icon: .agentActivity) { model.showWorkspacePage(.agentActivity) },
+            command("Agents", ["roster", "roles"], key: .agents, icon: .agents, model.showAgents),
+            command("Channels", ["project", "channel", "tasks"], key: .channels, icon: .channels) { model.showWorkspacePage(.channels) },
+            command("Work", ["project", "tasks", "checkpoints", "versions", "restore"], key: .work, icon: .layers) { model.showWorkspacePage(.projectWork) },
+            command("Activity", ["agents", "subagents", "workers", "all spaces"], key: .activity, icon: .agentActivity) { model.showWorkspacePage(.agentActivity) },
             command("Approvals", ["inbox", "approve", "pending"], icon: .approval, model.showApprovals),
             command("MCP Servers", ["mcp", "sign in"], icon: .mcp, model.showMCPInventory),
             command("Export Workspace", ["export", "backup"], icon: .upload, model.showWorkspaceExport),

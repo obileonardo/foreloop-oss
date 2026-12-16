@@ -11,47 +11,27 @@ struct WorkspaceExportView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Export Workspace", style: style)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close Workspace Export", style: style, size: 27, action: close)
-                    .disabled(busy)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            VStack(alignment: .leading, spacing: 11) {
-                Text("Projects, terminal settings, and the current Look")
-                    .font(style.uiFont(size: 13, weight: .semibold))
-                Toggle("Include project memory notes", isOn: $includeMemory)
-                HStack {
-                    Button("Choose Export Folder…", action: choose)
-                    if let destination {
-                        Text(destination.path).font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle)
+        SheetFrame("Export Workspace", icon: .externalLink, width: \.form, height: 280, onClose: close) {
+            VStack(alignment: .leading, spacing: style.gaps.group) {
+                SheetNote("Projects, terminal settings, and the current Look")
+                Toggle(isOn: $includeMemory) { Text(verbatim: InterfaceLanguage.text("Include project memory notes")) }
+                VStack(alignment: .leading, spacing: Gap.close) {
+                    FieldLabel("Folder")
+                    HStack(spacing: Gap.inside) {
+                        WorkspaceButton("Choose Export Folder…", action: choose).fixedSize()
+                        Text(verbatim: destination?.path ?? "").font(style.monoFont(.label))
+                            .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle).help(destination?.path ?? "")
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(16).disabled(busy)
-            rule
-            HStack {
-                if let error {
-                    Text(error).font(style.uiFont(size: 11.5)).foregroundStyle(style.alert).lineLimit(2)
-                } else if let result {
-                    Text(result.lastPathComponent).font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                }
-                Spacer()
-                if let result {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
-                }
-                Button(busy ? "Exporting…" : "Export", action: export).disabled(destination == nil || busy)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(style.gaps.group).disabled(busy)
+        } foot: {
+            SheetStatus(error ?? result?.lastPathComponent, alert: error != nil)
+            if let result {
+                WorkspaceButton("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
             }
-            .padding(.horizontal, 16).frame(height: 44)
+            WorkspaceButton(busy ? "Exporting…" : "Export", role: .primary, action: export).disabled(destination == nil || busy)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 570, height: 233)
-        .onExitCommand(perform: close)
     }
 
     private func choose() {
@@ -83,6 +63,5 @@ struct WorkspaceExportView: View {
         }
     }
 
-    private func close() { if !busy { model.workspaceSheet = nil } }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { if !busy { model.closeSheet() } }
 }

@@ -35,6 +35,7 @@ struct LayoutPopoverHost: View {
                 }
             }
             .frame(width: width)
+            .arrives(.menu(UnitPoint(x: min(1, max(0, (anchor.midX - left) / width)), y: 0)))
             .background {
                 PickerBackdrop(placement: .behindLayoutList) {
                     guard model.showLayoutPopover else { return }
@@ -55,7 +56,6 @@ private struct LayoutList: View {
     let style: WorkspaceStyle
     @FocusState private var cursor: WorkspaceLayout?
     @State private var hovered: WorkspaceLayout?
-    @Environment(\.severanceProgramStrength) private var strength
     @Environment(\.colorSchemeContrast) private var contrast
     private var crt: Bool { style.onCRT }
     private var accent: Color { crt ? SeveranceDossierPalette.ink : style.drawingStamp }
@@ -66,36 +66,35 @@ private struct LayoutList: View {
         let options = WorkspaceLayout.allCases
         let position = (options.firstIndex(of: model.workspaceLayout) ?? 0) + 1
         VStack(spacing: 0) {
-            HStack(spacing: 9) {
+            HStack(spacing: Gap.close) {
                 CapsaGlyph(icon: .presets, style: style.look.icons, size: 15)
                 Text(verbatim: InterfaceLanguage.text("Layout").uppercased())
-                    .font(crt ? SeveranceFace.font(13) : style.uiFont(size: 11, weight: .bold))
-                    .tracking(1.2)
+                    .font(crt ? SeveranceFace.font(.text) : style.uiFont(.label, weight: .bold))
+                    .tracking(Tracking.wide)
                 Spacer()
                 Text(verbatim: crt ? "FL-LYT / 0\(position)" : "0\(position) / 04")
-                    .font(crt ? SeveranceFace.font(11) : style.monoFont(size: 11, weight: .medium))
+                    .font(crt ? SeveranceFace.font(.label) : style.monoFont(.label, weight: .medium))
                     .foregroundStyle(style.secondary)
             }
-            .padding(.horizontal, 13)
+            .padding(.horizontal, Gap.inside)
             .frame(height: 35)
             .foregroundStyle(style.ink)
             .background(crt ? SeveranceDossierPalette.titleBarActive : style.elevated)
             .accessibilityHidden(true)
-            Rectangle().fill(rule).frame(height: 1)
-            VStack(spacing: 4) {
+            WorkspaceRule(.frame)
+            VStack(spacing: Gap.tight) {
                 ForEach(options) { layout in
                     row(layout)
                 }
             }
-            .padding(8)
+            .padding(Gap.close)
         }
         .background {
             Rectangle().fill(panel)
-                .shadow(color: .black.opacity(style.isDark ? 0.45 : 0.16), radius: 13, y: 7)
-                .shadow(color: SeveranceDossierPalette.halo.opacity(0.25 * strength), radius: 11)
+                .castShadow(.menu, style)
         }
         .overlay {
-            Rectangle().strokeBorder(crt ? SeveranceDossierPalette.frameActive : rule, lineWidth: 1)
+            Rectangle().strokeBorder(crt ? SeveranceDossierPalette.frameActive : rule, lineWidth: LineWeight.rule)
                 .allowsHitTesting(false)
         }
         .onAppear { cursor = model.workspaceLayout }
@@ -117,14 +116,14 @@ private struct LayoutList: View {
         let active = layout == model.workspaceLayout
         let ink = active ? (crt ? panel : style.rail) : style.ink
         return Button { model.selectLayout(layout) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: Gap.inside) {
                 LayoutDrawing(layout: layout)
-                    .stroke(ink, style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+                    .stroke(ink, style: StrokeStyle(lineWidth: LineWeight.rule, lineJoin: .round))
                     .frame(width: 36, height: 23)
                     .accessibilityHidden(true)
                 Text(verbatim: crt ? layout.name.uppercased() : layout.name)
-                    .font(crt ? SeveranceFace.font(14) : style.uiFont(size: 13, weight: .semibold))
-                    .tracking(crt ? 0.8 : 0)
+                    .font(crt ? SeveranceFace.font(.title) : style.uiFont(.text, weight: .semibold))
+                    .tracking(crt ? Tracking.caps : 0)
                 Spacer()
                 if active {
                     CapsaGlyph(icon: .done, style: style.look.icons, size: 15)
@@ -132,15 +131,15 @@ private struct LayoutList: View {
                 }
             }
             .foregroundStyle(ink)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Gap.inside)
             .frame(height: 45)
             .background(active ? accent : hovered == layout ? style.elevated : panel)
             .contentShape(Rectangle())
             .overlay {
                 if cursor == layout {
-                    Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: 1.5)
+                    Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: LineWeight.strong)
                 } else if !active {
-                    Rectangle().strokeBorder(rule.opacity(contrast == .increased ? 1 : 0.48))
+                    Rectangle().strokeBorder(rule.opacity(contrast == .increased ? 1 : Light.half))
                 }
             }
         }

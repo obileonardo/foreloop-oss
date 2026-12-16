@@ -79,6 +79,12 @@ ICON_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("agent-activity", "Agents and Subagents"),
         ("local-call", "Local Call"),
     ]),
+    ("08 SOUND", [
+        ("volume-2", "Sound On"),
+        ("volume-x", "Sound Off"),
+        ("mic", "Microphone On"),
+        ("mic-off", "Microphone Muted"),
+    ]),
 ]
 
 ALL_ICONS: list[str] = [name for _, items in ICON_GROUPS for name, _ in items]

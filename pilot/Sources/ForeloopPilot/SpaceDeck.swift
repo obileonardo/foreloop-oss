@@ -46,7 +46,7 @@ struct SpaceDeck: View {
                     .scrollTargetBehavior(.viewAligned)
                     .onChange(of: model.activeSpaceID, initial: true) { old, id in
                         guard layout.scrolls else { return }
-                        withAnimation(reduceMotion || old == id ? nil : .easeOut(duration: 0.16)) {
+                        withAnimation(reduceMotion || old == id ? nil : WorkspaceMotion.enter(MotionStep.state)) {
                             proxy.scrollTo(id)
                         }
                     }
@@ -54,7 +54,7 @@ struct SpaceDeck: View {
                 }
                 ControlKey(icon: .plus, title: InterfaceLanguage.text("Explore agents"), style: style, compact: narrow, action: model.showExploreAgents)
                     .frame(width: trailing)
-                    .help("Explore agents: add agents to the bar or install their CLIs")
+                    .help(InterfaceLanguage.text("Explore agents: add agents to the bar or install their CLIs"))
             }
             .padding(inset)
         }

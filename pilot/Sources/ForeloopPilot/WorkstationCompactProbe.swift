@@ -67,7 +67,7 @@ struct WorkstationCompactProbe {
 
         // A successful press on each fixed end key checks the published button action as well as its name.
         try press("Explore agents")
-        try await wait("The Explore agents key did not open its sheet") { model.openWindows.contains(.exploreAgents) || model.workspaceSheet == .exploreAgents }
+        try await wait("The Explore agents key did not open its sheet") { model.openWindows.contains(.exploreAgents) }
         model.workspaceSheet = nil
         try await wait("The Explore sheet did not close") { window.openModal == nil }
         try press("Spaces")

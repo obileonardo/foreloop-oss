@@ -11,9 +11,15 @@ final class PaneSelection: ObservableObject {
         let candidate: TerminalQuote?
         let oversized: Bool
         let anchor: CGPoint?
-        var explainShift = false
+        var note: String?
+    }
+    /// Stays until it is answered or the pane closes.
+    struct FreshStart {
+        let note: String
+        let start: @MainActor () -> Void
     }
     @Published private(set) var receipt: Receipt?
+    @Published var freshStart: FreshStart?
     @Published private(set) var quote: TerminalQuote?
     @Published var reply = ""
     @Published var blocked = false
@@ -34,10 +40,14 @@ final class PaneSelection: ObservableObject {
     }
 
     func explainMouseCapture() {
+        explain(InterfaceLanguage.text("Hold Shift while dragging to select text in an app that uses the mouse."), for: 5)
+    }
+
+    func explain(_ note: String, for seconds: Int) {
         guard quote == nil else { return }
         dismissReceipt()
-        receipt = Receipt(copied: false, candidate: nil, oversized: false, anchor: nil, explainShift: true)
-        expire(after: 5)
+        receipt = Receipt(copied: false, candidate: nil, oversized: false, anchor: nil, note: note)
+        expire(after: seconds)
     }
 
     private func expire(after seconds: Int) {
@@ -100,10 +110,9 @@ struct SelectionReplyBar: View {
                     ScrollView { editor(quote) }
                 }
                 .accessibilityElement(children: .contain)
-                .padding(12).frame(maxWidth: 620)
-                .background(style.elevated, in: shape)
-                .overlay { shape.strokeBorder(style.rim, lineWidth: 1) }
-                .padding(10)
+                .padding(Gap.inside).frame(maxWidth: style.grid.sheet)
+                .background { CardFace(list: true) }
+                .padding(Gap.inside)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if let receipt = selection.receipt {
                 SelectionActionPlacement(anchor: receipt.candidate == nil ? nil : receipt.anchor) {
@@ -111,93 +120,96 @@ struct SelectionReplyBar: View {
                 }
             }
         }
-        .buttonStyle(.plain)
-        .font(style.uiFont(size: 12, weight: .medium))
+        .font(style.uiFont(.text))
         .foregroundStyle(style.ink)
     }
 
-    private func receiptBar(_ receipt: PaneSelection.Receipt) -> some View {
-        HStack(spacing: 5) {
-            if let candidate = receipt.candidate {
-                Button { selection.begin(candidate.text) } label: {
-                    Text(InterfaceLanguage.text("Quote Reply"))
-                        .font(style.uiFont(size: 12, weight: .semibold))
-                        .foregroundStyle(style.collaborationInk)
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .background(style.collaborationFill, in: shape)
-                }
-                .accessibilityLabel(InterfaceLanguage.text("Quote Reply"))
-                .help(InterfaceLanguage.text("Quote Reply") + " (⇧⌘R)")
-                .layoutPriority(1)
+    @ViewBuilder private func receiptBar(_ receipt: PaneSelection.Receipt) -> some View {
+        if let candidate = receipt.candidate {
+            HStack(spacing: Gap.tight) {
+                WorkspaceButton("Quote Reply", role: .primary, size: .small) { selection.begin(candidate.text) }
+                    .workspaceHelp("Quote Reply", shortcut: "⇧⌘R")
+                    .layoutPriority(1)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Text(verbatim: "⇧⌘R").font(style.monoFont(size: 11)).accessibilityHidden(true)
-                        if receipt.copied { Text(InterfaceLanguage.text("Copied")) }
+                    HStack(spacing: Gap.close) {
+                        Text(verbatim: "⇧⌘R").accessibilityHidden(true)
+                        if receipt.copied { copied }
                     }
-                    if receipt.copied { Text(InterfaceLanguage.text("Copied")) }
+                    if receipt.copied { copied }
                     Color.clear.frame(width: 0, height: 0)
                 }
-                .foregroundStyle(style.secondary)
-                Button { selection.dismissReceipt() } label: {
-                    CapsaGlyph(icon: .close, style: style.look.icons, size: 13)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .accessibilityLabel(InterfaceLanguage.text("Close"))
-            } else if receipt.explainShift {
-                Text(InterfaceLanguage.text("Hold Shift while dragging to select text in an app that uses the mouse."))
-            } else {
-                if receipt.copied { Text(InterfaceLanguage.text("Copied")).padding(.horizontal, 5) }
-                if receipt.oversized { Text(InterfaceLanguage.text("Select up to 32 KB to quote.")) }
+                .font(style.uiFont(.label)).foregroundStyle(style.secondary).padding(.horizontal, Gap.tight)
+                WorkspaceIconButton(icon: .close, label: "Close", size: .small) { selection.dismissReceipt() }
             }
+            .padding(Gap.tight)
+            .background { CardFace(list: true) }
+            .accessibilityElement(children: .contain)
+        } else if let note = receipt.note {
+            WorkspaceNotice(text: note, icon: .alert, alert: true, onClose: { selection.dismissReceipt() }) { EmptyView() }
+        } else if receipt.oversized {
+            WorkspaceNotice(text: InterfaceLanguage.text("Select up to 32 KB to quote.")) { EmptyView() }
+        } else if receipt.copied {
+            WorkspaceNotice(text: InterfaceLanguage.text("Copied")) { EmptyView() }
         }
-        .accessibilityElement(children: .contain)
-        .padding(5).background(style.elevated, in: shape)
-        .overlay { shape.strokeBorder(style.collaborationFill.opacity(0.55), lineWidth: 1) }
     }
+
+    private var copied: some View { Text(verbatim: InterfaceLanguage.text("Copied")) }
 
     private func editor(_ quote: TerminalQuote) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(InterfaceLanguage.format("Reply to %@", name)).font(style.uiFont(size: 13, weight: .semibold))
-                Spacer()
-                Button(InterfaceLanguage.text("Cancel")) { cancel() }.foregroundStyle(style.secondary)
-            }
+        VStack(alignment: .leading, spacing: Gap.close) {
+            SectionTitle(InterfaceLanguage.format("Reply to %@", name))
             ScrollView {
                 Text(verbatim: quote.text)
-                    .font(style.monoFont(size: 12))
+                    .font(style.monoFont(.label))
                     .foregroundStyle(style.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, Gap.inside)
             }
             .frame(height: quote.text.count < 55 && !quote.text.contains("\n") ? 20 : 54)
-            .overlay(alignment: .leading) { Rectangle().fill(style.accent).frame(width: 3) }
-            TextField(InterfaceLanguage.text("Write a reply"), text: $selection.reply, axis: .vertical)
-                .textFieldStyle(.plain).lineLimit(1...4)
-                .font(style.uiFont(size: 14)).focused($editing)
-                .padding(9).background(style.shell, in: shape)
+            .quoteMark(style)
+            WorkspaceField("Write a reply", text: $selection.reply, lines: 1...4)
+                .focused($editing)
                 .onExitCommand { cancel() }
                 .onAppear { editing = true }
-            HStack {
-                Text(selection.blocked ? InterfaceLanguage.text("This session would submit new lines. Replace them with ↵ to keep editing.") :
-                        selection.unavailable ? InterfaceLanguage.text("This session is unavailable.") : InterfaceLanguage.format("Review in %@ before sending.", name))
-                    .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                Spacer()
-                let ready = quote.message(reply: selection.reply) != nil
-                Button { selection.insert(into: pane) } label: {
-                    Text(selection.blocked ? InterfaceLanguage.text("Insert one line") : InterfaceLanguage.text("Insert reply")).padding(.horizontal, 12).padding(.vertical, 6)
-                        .foregroundStyle(style.accentInk).background(style.accent, in: shape)
-                }
-                .accessibilityLabel(selection.blocked ? InterfaceLanguage.text("Insert one line") : InterfaceLanguage.text("Insert reply"))
-                .disabled(!ready).opacity(ready ? 1 : 0.55)
+            HStack(spacing: Gap.close) {
+                SheetStatus(selection.blocked ? "This session would submit new lines. Replace them with ↵ to keep editing."
+                                : selection.unavailable ? "This session is unavailable." : InterfaceLanguage.format("Review in %@ before sending.", name),
+                            alert: selection.blocked || selection.unavailable)
+                WorkspaceButton("Cancel") { cancel() }
+                WorkspaceButton(selection.blocked ? "Insert one line" : "Insert reply", role: .primary) { selection.insert(into: pane) }
+                    .disabled(quote.message(reply: selection.reply) == nil)
             }
         }
     }
-
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: style.controlRadius) }
 
     private func cancel() {
         selection.cancel()
         pane.state.requestFocus()
+    }
+}
+
+/// Says that a pane's conversation is gone and offers a new one. Every pane on screen shows its own.
+struct FreshStartNotice: View {
+    @ObservedObject var selection: PaneSelection
+    let style: WorkspaceStyle
+
+    var body: some View {
+        if let offer = selection.freshStart {
+            let shape = RoundedRectangle(cornerRadius: style.controlRadius)
+            SelectionActionPlacement(anchor: nil) {
+                HStack(spacing: Gap.close) {
+                    Text(offer.note).fixedSize(horizontal: false, vertical: true)
+                    WorkspaceButton("Start Fresh", role: .primary, action: offer.start)
+                        .accessibilityIdentifier("pane.startFresh")
+                        .layoutPriority(1)
+                }
+                .accessibilityElement(children: .contain)
+                .padding(.leading, Gap.inside).padding([.vertical, .trailing], Gap.close).background(style.elevated, in: shape)
+                .overlay { shape.strokeBorder(style.collaborationFill.opacity(Light.half), lineWidth: LineWeight.rule) }
+            }
+            .font(style.uiFont(.label, weight: .medium))
+            .foregroundStyle(style.ink)
+        }
     }
 }
 

@@ -97,62 +97,24 @@ struct ProjectTimelineView: View {
     private var events: [ProjectTimeline.Event] { timeline?.events.filter { source == nil || $0.source == source } ?? [] }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle("Project Timeline", style: style)
-                Text(project.name).font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(1)
-                Spacer()
-                WorkspaceMenuPicker(label: "Event type", selection: $source,
-                                    options: [.init(value: nil, title: "All Events")]
-                                        + ProjectTimeline.Source.allCases.map { .init(value: Optional($0), title: $0.rawValue) },
-                                    style: style)
-                    .fixedSize()
-                WorkspaceIconButton(icon: .refresh, label: "Refresh Timeline", style: style, size: 26) { refresh += 1 }
-                WorkspaceIconButton(icon: .close, label: "Close Project Timeline", style: style, size: 27, action: close)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
+        SheetFrame("Project Timeline", icon: .history, detail: project.name, footed: notice != nil, onClose: close) {
+            WorkspacePicker(label: "Event type", selection: $source, options: [.init(value: nil, title: InterfaceLanguage.text("All Events"))]
+                + ProjectTimeline.Source.allCases.map { .init(value: Optional($0), title: InterfaceLanguage.text($0.rawValue)) })
+                .fixedSize()
+            WorkspaceIconButton(icon: .refresh, label: "Refresh Timeline") { refresh += 1 }
+        } content: {
             if timeline == nil {
-                ProgressView("Reading project activity…").controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                WorkspaceProgress(label: "Reading project activity…")
             } else if events.isEmpty {
-                Text("No matching activity").font(style.uiFont(size: 13)).foregroundStyle(style.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                WorkspaceEmpty(icon: .clock, title: "Project Timeline", message: "No matching activity") { EmptyView() }
             } else {
-                List(events) { event in
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            instrumentLabel(event.source.rawValue, style: style)
-                            Text(event.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(style.uiFont(size: 11).monospacedDigit()).foregroundStyle(style.secondary)
-                        }
-                        .frame(width: 152, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: event.title).font(style.uiFont(size: 13, weight: .medium)).lineLimit(3)
-                            if !event.detail.isEmpty {
-                                Text(verbatim: event.detail).font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(1)
-                            }
-                        }
-                        .textSelection(.enabled)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 6)
+                WorkspaceScroll {
+                    LazyVStack(spacing: 0) { ForEach(events) { event in row(event) } }
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden).background(style.terminal)
             }
-            rule
-            HStack {
-                if let timeline, !timeline.unreadable.isEmpty {
-                    Text("Some activity couldn’t be read").help(timeline.unreadable.map(\.rawValue).sorted().joined(separator: ", "))
-                } else if model.terminalSettings.recordShellHistory != true {
-                    Text("Shell history recording is off")
-                }
-                Spacer()
-            }
-            .font(style.uiFont(size: 11)).foregroundStyle(style.secondary).padding(.horizontal, 16).frame(height: 40)
+        } foot: {
+            SheetStatus(notice)
         }
-        .foregroundStyle(style.ink).background(style.sidebar).frame(width: 760, height: 486)
-        .onExitCommand(perform: close)
         .task(id: [refresh, model.channelRunRevision]) {
             let loaded = try? await ProjectTimeline.load(project, shellHistory: model.shellHistoryURL, handoffFolder: model.handoffFolder,
                                                          channelStore: model.channelStore, agents: model.agentRoster.profiles)
@@ -160,6 +122,33 @@ struct ProjectTimelineView: View {
         }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private var notice: String? {
+        if let missing = timeline?.unreadable, !missing.isEmpty {
+            return InterfaceLanguage.text("Some activity couldn’t be read") + ": " + missing.map { InterfaceLanguage.text($0.rawValue) }.sorted().joined(separator: ", ")
+        }
+        return model.terminalSettings.recordShellHistory == true ? nil : "Shell history recording is off"
+    }
+
+    private func row(_ event: ProjectTimeline.Event) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: style.gaps.group) {
+            Text(verbatim: event.date.formatted(.dateTime.month().day().hour().minute()))
+                .font(style.uiFont(.label).monospacedDigit()).foregroundStyle(style.secondary)
+                .frame(width: 128, alignment: .leading)
+            VStack(alignment: .leading, spacing: Gap.hair) {
+                Text(verbatim: event.title).font(style.uiFont(.text, weight: .medium)).lineLimit(3)
+                if !event.detail.isEmpty {
+                    Text(verbatim: event.detail).font(style.uiFont(.label)).foregroundStyle(style.secondary).lineLimit(1)
+                }
+            }
+            .textSelection(.enabled)
+            Spacer(minLength: Gap.close)
+            WorkspaceTag(text: InterfaceLanguage.text(event.source.rawValue))
+        }
+        .padding(.vertical, Gap.inside)
+        .overlay(alignment: .bottom) { WorkspaceRule() }
+        .padding(.horizontal, style.gaps.group)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func close() { model.closeSheet() }
 }

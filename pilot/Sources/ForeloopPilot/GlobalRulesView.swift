@@ -1,3 +1,4 @@
+import ForeloopCore
 import SwiftUI
 
 struct GlobalRulesView: View {
@@ -9,40 +10,19 @@ struct GlobalRulesView: View {
     @State private var failed = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Global Rules", style: style)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close Global Rules", style: style, size: 27) {
-                    model.workspaceSheet = nil
-                }
+        SheetFrame("Global Rules", icon: .shield, width: \.sheet, height: SheetHeight.medium, onClose: { model.closeSheet() }) {
+            VStack(alignment: .leading, spacing: Gap.close) {
+                SectionTitle(model.terminalSettings.globalRulesOverride == nil ? "Work Method" : "Foreloop rules")
+                SheetNote("Included in Foreloop handoffs and generated AGENTS.md files.")
+                WorkspaceEditor("Global project rules", text: $rules, code: true)
             }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            VStack(alignment: .leading, spacing: 9) {
-                Text(model.terminalSettings.globalRulesOverride == nil ? "Work Method · profile/always.md" : "Foreloop rules")
-                    .font(style.uiFont(size: 12, weight: .semibold))
-                Text("Included in Foreloop handoffs and generated AGENTS.md files.")
-                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-                TextEditor(text: $rules)
-                    .font(.system(size: 11.5, design: .monospaced)).scrollContentBackground(.hidden)
-                    .padding(6).background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-                    .accessibilityLabel("Global project rules")
-            }
-            .padding(16)
-            rule
-            HStack {
-                if let message { Text(message).font(style.uiFont(size: 11.5)).foregroundStyle(failed ? style.alert : style.secondary) }
-                Spacer()
-                Button("Use Work Method Rules") { save(nil) }.disabled(model.terminalSettings.globalRulesOverride == nil)
-                Button("Save Rules") { save(rules) }.disabled(rules == original)
-            }
-            .padding(.horizontal, 16).frame(height: 44)
+            .padding(style.gaps.group)
+        } foot: {
+            SheetStatus(message, alert: failed)
+            WorkspaceButton("Use Work Method Rules") { save(nil) }.disabled(model.terminalSettings.globalRulesOverride == nil)
+            WorkspaceButton("Save Rules", role: .primary) { save(rules) }.disabled(rules == original)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 680, height: 432)
         .task { load() }
-        .onExitCommand { model.workspaceSheet = nil }
     }
 
     private func load() {
@@ -55,6 +35,4 @@ struct GlobalRulesView: View {
         message = failed ? model.settingsError : "Rules saved."
         if !failed { load() }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

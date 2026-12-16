@@ -40,7 +40,7 @@ struct AgentBarProbe {
         model.selectSpace(id: SpaceBar.permanentID)
         notes.append("Removed and added back \(removable); Terminal.json and Control-2 followed the bar both times.")
 
-        // Explore Agents and the install confirmation inside it, in each Look. Install is never chosen.
+        // Explore Agents and the install confirmation over it, in each Look. Install is never chosen.
         for preset in [LookPreset.midnightGlass, .paperStudio, .monoGrid] {
             model.selectLook(preset)
             model.showExploreAgents()
@@ -50,7 +50,7 @@ struct AgentBarProbe {
             model.requestInstall(spaceID: missing)
             try await settle()
             try require(model.pendingInstall?.spaceID == missing && model.openWindows.contains(.exploreAgents),
-                        "The install confirmation did not open inside Explore Agents")
+                        "The install confirmation did not open over Explore Agents")
             try capture(window, "install-confirmation-\(preset.rawValue)")
             model.cancelInstall()
             try await settle()

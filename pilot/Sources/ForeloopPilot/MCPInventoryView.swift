@@ -6,7 +6,6 @@ struct MCPInventoryView: View {
     let style: WorkspaceStyle
     @State private var entries: [MCPInventory.Entry] = []
     @State private var selected: String?
-    @State private var browsing = false
     @State private var query = ""
     @State private var loading = false
     @State private var pending: Request?
@@ -32,41 +31,34 @@ struct MCPInventoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle("MCP Servers", style: style, icon: .mcp)
-                Spacer()
-                Button(InterfaceLanguage.text(browsing ? "Details" : "Directory")) { browsing.toggle() }
-                    .quietButton(style)
-                WorkspaceIconButton(icon: .refresh, label: "Refresh MCP Server Configurations", style: style, size: 27) {
-                    Task { await refresh() }
-                }
+        SheetFrame("MCP Servers", icon: .mcp, onClose: close) {
+            WorkspaceIconButton(icon: .refresh, label: "Refresh MCP Server Configurations") { Task { await refresh() } }
                 .disabled(loading)
-                WorkspaceIconButton(icon: .close, label: "Close MCP Servers", style: style, size: 27, action: close)
+        } side: {
+            SheetList("Find servers", query: $query, onSubmit: { selected = names.first }) {
+                SheetRow(title: InterfaceLanguage.text("All servers"), icon: .presets, selected: selected == nil) { selected = nil }
+                ForEach(names, id: \.self) { name in
+                    SheetRow(title: name, detail: summary(of: name), selected: selected == name) { selected = name }
+                }
+                if names.isEmpty, !loading, !entries.isEmpty {
+                    SheetNote("No matching connections").frame(maxWidth: .infinity, alignment: .leading).padding(Gap.inside)
+                }
             }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            if browsing {
-                directory
-            } else {
-                serverList
+        } content: {
+            detail
+        } foot: {
+            SheetStatus(feedback ?? model.settingsError
+                        ?? InterfaceLanguage.format(names.count == 1 ? "%@ server" : "%@ servers", names.count.formatted()), alert: feedback == nil && model.settingsError != nil)
+            Toggle(isOn: Binding(get: { model.terminalSettings.codexMCPKeychain == true }, set: model.setCodexMCPKeychain)) {
+                Text(verbatim: InterfaceLanguage.text("Use Keychain for new Codex sessions"))
             }
-            rule
-            HStack {
-                Text(feedback ?? model.settingsError ?? "\(names.count) \(names.count == 1 ? "server" : "servers")")
-                    .font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                Spacer()
-                Toggle("Use Keychain for new Codex sessions", isOn: Binding(
-                    get: { model.terminalSettings.codexMCPKeychain == true }, set: model.setCodexMCPKeychain))
-                    .font(style.uiFont(size: 11.5))
-                    .disabled(!model.spaces.contains(where: { $0.id == "codex" && $0.resolution.isInstalled }))
-            }
-            .padding(.horizontal, 16).frame(height: 40)
+            .fixedSize()
+            .disabled(!model.spaces.contains(where: { $0.id == "codex" && $0.resolution.isInstalled }))
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 780, height: 486)
+        .onChange(of: query) { _, _ in
+            if let selected, !names.contains(selected) { self.selected = nil }
+        }
         .task { await refresh() }
-        .onExitCommand(perform: close)
         .onDisappear {
             let opened = Array(connections.values)
             Task { for connection in opened { await connection.close() } }
@@ -82,139 +74,89 @@ struct MCPInventoryView: View {
         }
     }
 
-    private var serverList: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 8) {
-                TextField(InterfaceLanguage.text("Find servers"), text: $query).workspaceField(style).padding(.horizontal, 10)
-                    .onSubmit { selected = names.first }
-                ScrollView {
-                    LazyVStack(spacing: 2) { ForEach(names, id: \.self, content: row) }
-                        .padding(.horizontal, 10)
-                }
-            }
-            .padding(.vertical, 12).frame(width: 242)
-            Rectangle().fill(style.border).frame(width: 1)
-            detail
-        }
-        .onChange(of: query) { _, _ in
-            if !names.contains(selected ?? "") { selected = names.first }
-        }
-    }
-
+    /// Every server as a card, the way he liked a connector directory (`mobbin-claude-directory-11`).
     private var directory: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TextField(InterfaceLanguage.text("Find servers"), text: $query).workspaceField(style)
-            if names.isEmpty {
-                Text(InterfaceLanguage.text(loading ? "Reading MCP server configurations" : "No matching connections"))
-                    .foregroundStyle(style.secondary)
-            }
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                    ForEach(names, id: \.self) { name in
-                        let servers = grouped[name] ?? []
-                        Button {
-                            selected = name
-                            browsing = false
-                        } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    CapsaGlyph(icon: .mcp, style: style.look.icons, size: 17)
-                                    Spacer()
-                                    let label = servers.allSatisfy(\.disabled) ? "Disabled"
-                                        : (servers.contains(where: \.disabled) ? "Partly disabled" : "Configured")
-                                    instrumentLabel(InterfaceLanguage.text(label), style: style)
-                                }
-                                Text(verbatim: name).font(style.uiFont(size: 14, weight: .semibold))
-                                    .lineLimit(1).truncationMode(.middle)
-                                Text(verbatim: Set(servers.map(\.platform.rawValue)).sorted().joined(separator: " · "))
-                                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(1)
-                                rule
-                                HStack {
-                                    Text(InterfaceLanguage.text("Details")).font(style.uiFont(size: 12, weight: .medium))
-                                    Spacer()
-                                    CapsaGlyph(icon: .chevron, style: style.look.icons, size: 12).rotationEffect(.degrees(-90))
-                                }
+        WorkspaceScroll {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Gap.inside), GridItem(.flexible())], spacing: Gap.inside) {
+                ForEach(names, id: \.self) { name in
+                    Button { InterfaceSounds.shared.press(.tab) { selected = name } } label: {
+                        HStack(spacing: Gap.inside) {
+                            CapsaGlyph(icon: .mcp, size: style.glyphs.control).foregroundStyle(style.secondary)
+                            VStack(alignment: .leading, spacing: Gap.hair) {
+                                Text(verbatim: name).font(style.uiFont(.text, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                                Text(verbatim: summary(of: name)).font(style.uiFont(.label)).foregroundStyle(style.secondary).lineLimit(1)
                             }
-                            .padding(14).background(style.terminal).overlay(Rectangle().strokeBorder(style.border))
-                            .contentShape(Rectangle())
+                            Spacer(minLength: 0)
+                            CapsaGlyph(icon: .chevronRight, size: style.glyphs.inline).foregroundStyle(style.secondary)
                         }
-                        .buttonStyle(.plain).surfaceFocusRing(style).help(name)
+                        .padding(style.gaps.group)
+                        .background { CardFace() }
                     }
+                    .buttonStyle(WorkspaceBareStyle()).help(name)
                 }
-                .padding(3)
             }
-        }
-        .padding(16)
-        .onChange(of: query) { _, _ in
-            if !names.contains(selected ?? "") { selected = names.first }
+            .padding(style.gaps.group)
         }
     }
 
-    private func row(_ name: String) -> some View {
-        Button { selected = name } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(style.uiFont(size: 12, weight: .semibold)).lineLimit(1)
-                let platforms = Set(grouped[name]?.map(\.platform.rawValue) ?? []).sorted()
-                Text(platforms.joined(separator: " · "))
-                    .font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(1)
-            }
-            .padding(.vertical, 7).padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected == name ? style.accent.opacity(0.16) : .clear, in: .rect(cornerRadius: style.controlRadius))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).surfaceFocusRing(style)
-        .accessibilityAddTraits(selected == name ? .isSelected : [])
+    /// Which agents know it, and whether it is off: what tells one row from the next.
+    private func summary(of name: String) -> String {
+        let servers = grouped[name] ?? []
+        var parts = Set(servers.map(\.platform.rawValue)).sorted()
+        if servers.allSatisfy(\.disabled) { parts.append(InterfaceLanguage.text("Disabled")) }
+        else if servers.contains(where: \.disabled) { parts.append(InterfaceLanguage.text("Partly disabled")) }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var detail: some View {
         if let selected, let servers = grouped[selected] {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(selected).font(style.uiFont(size: 17, weight: .semibold)).lineLimit(2)
-                    ForEach(servers) { server in
-                        rule
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("\(server.platform.rawValue) · \(server.scope)")
-                                .font(style.uiFont(size: 12, weight: .semibold))
-                            Spacer()
-                            Text(server.disabled ? "Disabled" : "Configured")
-                                .font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
+            SheetPage {
+                Text(verbatim: selected).font(style.titleFont(.heading)).lineLimit(2).accessibilityAddTraits(.isHeader)
+                ForEach(servers) { server in
+                    VStack(alignment: .leading, spacing: Gap.inside) {
+                        HStack(spacing: Gap.close) {
+                            VStack(alignment: .leading, spacing: Gap.hair) {
+                                Text(verbatim: "\(server.platform.rawValue) · \(server.scope)").font(style.uiFont(.text, weight: .medium))
+                                SheetNote([server.transport.rawValue, server.host].compactMap { $0 }.joined(separator: " · "))
+                            }
+                            Spacer(minLength: Gap.close)
+                            WorkspaceTag(text: InterfaceLanguage.text(server.disabled ? "Disabled" : "Configured"), lit: !server.disabled)
                         }
-                        Text([server.transport.rawValue, server.host].compactMap { $0 }.joined(separator: " · "))
-                            .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
                         diagnostics(server)
                         if !server.allowedTools.isEmpty {
-                            instrumentLabel("Allowed tools in configuration", style: style)
-                            Text(server.allowedTools.joined(separator: ", "))
-                                .font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: Gap.tight) {
+                                FieldLabel("Allowed tools in configuration")
+                                Text(verbatim: server.allowedTools.joined(separator: ", "))
+                                    .font(style.monoFont(.label)).textSelection(.enabled)
+                            }
                         }
                         if server.platform == .codex && MCPInventory.isCodexOverrideName(server.name) {
-                            HStack {
-                                Toggle("Allow in new Codex sessions", isOn: Binding(
+                            HStack(spacing: Gap.inside) {
+                                Toggle(isOn: Binding(
                                     get: { !model.isCodexMCPExcluded(server.name) },
-                                    set: { model.setCodexMCPExcluded(server.name, excluded: !$0) }))
+                                    set: { model.setCodexMCPExcluded(server.name, excluded: !$0) })) {
+                                        Text(verbatim: InterfaceLanguage.text("Allow in new Codex sessions"))
+                                    }
                                     .disabled(server.disabled)
-                                Spacer()
+                                Spacer(minLength: 0)
                                 if servers.filter({ $0.platform == .codex }).count == 1,
                                    let plan = model.mcpLoginPlan(for: server) {
-                                    Button("Review Sign-In…") { model.queueMCPLogin(plan) }
+                                    WorkspaceButton("Review Sign-In…") { model.queueMCPLogin(plan) }
                                 }
                             }
-                            .font(style.uiFont(size: 11.5))
                         }
                     }
+                    .padding(style.gaps.group)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background { CardFace() }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
-            .background(style.terminal)
+        } else if !names.isEmpty {
+            directory
         } else if loading {
-            ProgressView().controlSize(.small).accessibilityLabel("Reading MCP server configurations")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            WorkspaceProgress(label: "Reading MCP server configurations")
         } else {
-            Text("No MCP servers found in supported local configurations.")
-                .font(style.uiFont(size: 12.5)).foregroundStyle(style.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            WorkspaceEmpty(icon: .mcp, title: "MCP Servers", message: "No MCP servers found in supported local configurations.") { EmptyView() }
         }
     }
 
@@ -237,39 +179,37 @@ struct MCPInventoryView: View {
         let viaClaude = useClaude(server)
         let canCheck = viaClaude || server.diagnosticEndpoint != nil
         if !server.disabled && canCheck {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Gap.close) {
                 if let report = reports[server.id] {
-                    Text("\(report.status.rawValue) · \(report.at.formatted(date: .omitted, time: .shortened))")
-                        .font(style.uiFont(size: 12, weight: .semibold))
+                    Text(verbatim: InterfaceLanguage.text(report.status.rawValue) + " · " + report.at.formatted(date: .omitted, time: .shortened))
+                        .font(style.uiFont(.text, weight: .medium))
                 }
-                Text(viaClaude ? "Checked by Claude Code using its server approval settings."
-                               : "Anonymous MCP diagnostic session. Provider credentials stay with the provider.")
-                    .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                HStack {
-                    Button(checking.contains(server.id) ? "Checking…" : "Check Health…") { review(.check, server) }
+                HStack(spacing: Gap.close) {
+                    WorkspaceButton(checking.contains(server.id) ? "Checking…" : "Check Health…") { review(.check, server) }
                         .accessibilityIdentifier("mcp.check." + server.id)
                     if !viaClaude, connections[server.id] != nil {
-                        Button("Reconnect…") { review(.reconnect, server) }
+                        WorkspaceButton("Reconnect…") { review(.reconnect, server) }
                     } else if viaClaude, claudePane(server) != nil {
-                        Button("Reconnect in Claude…") { review(.stage, server) }
+                        WorkspaceButton("Reconnect in Claude…") { review(.stage, server) }
                     }
                     if let report = reports[server.id] {
-                        Button("Copy Redacted Log") {
+                        WorkspaceButton("Copy Redacted Log") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(report.redactedLog, forType: .string)
                             feedback = "Diagnostic log copied."
                         }
                     }
                 }
-                .font(style.uiFont(size: 11.5)).disabled(checking.contains(server.id))
+                .controls(about: server.platform.rawValue)
+                .disabled(checking.contains(server.id))
+                SheetNote(viaClaude ? "Checked by Claude Code using its server approval settings."
+                              : "Anonymous MCP diagnostic session. Provider credentials stay with the provider.")
                 if viaClaude && claudePane(server) == nil {
-                    Text("Reconnect is available in an idle Claude Space for this project.")
-                        .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
+                    SheetNote("Reconnect is available in an idle Claude Space for this project.")
                 }
             }
         } else if !server.disabled {
-            Text("Live diagnostics unavailable for this registration. Manage it in \(server.platform.rawValue).")
-                .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
+            SheetNote(InterfaceLanguage.format("Live diagnostics unavailable for this registration. Manage it in %@.", server.platform.rawValue))
         }
     }
 
@@ -278,7 +218,7 @@ struct MCPInventoryView: View {
     }
 
     private func title(_ request: Request) -> String {
-        request.action == .check ? "Check \(request.server.name)" : "Reconnect \(request.server.name)"
+        InterfaceLanguage.format(request.action == .check ? "Check %@" : "Reconnect %@", request.server.name)
     }
 
     private func confirm(_ request: Request) -> String {
@@ -345,9 +285,8 @@ struct MCPInventoryView: View {
             if let connection = connections.removeValue(forKey: old.id) { await connection.close() }
         }
         entries = current
-        if !names.contains(selected ?? "") { selected = names.first }
+        if let selected, !names.contains(selected) { self.selected = nil }
     }
 
-    private func close() { model.workspaceSheet = nil }
-    private var rule: some View { SurfaceRule(style: style) }
+    private func close() { model.closeSheet() }
 }

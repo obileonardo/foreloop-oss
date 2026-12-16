@@ -5,101 +5,6 @@ import SwiftUI
 
 // Two aligned status bands. Keep the controls centred on the window lights in both window modes.
 
-/// The title bar as a status band: the wordmark, Project and Layout, then Approvals, Instruments and Look, each a
-/// key above its value. The controls are borderless until hovered, lit while what they open is
-/// showing, and ringed in the focus colour from the keyboard. When the row would truncate, the keys and dots drop and
-/// the glyphs say what each control is.
-struct PilotTitleBar: View {
-    @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
-    let metrics: WindowDragRegion.Metrics
-    let showsInstruments: Bool
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(keys: true)
-            row(keys: false)
-            row(keys: false, compact: true)
-        }
-        .titleBarPlacement(style, metrics: metrics, trailing: 24)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(style.rim).frame(height: 1).accessibilityHidden(true)
-        }
-    }
-
-    private func row(keys: Bool, compact: Bool = false) -> some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 7) {
-                ThemeLogoMark(layout: .roadster, color: style.ink, secondary: style.focus, size: 17)
-                if !compact {
-                    Text(verbatim: "FORELOOP")
-                        .font(PilotType.title(12.5, weight: .bold))
-                        .tracking(1.0)
-                        .foregroundStyle(style.ink)
-                        .fixedSize()
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Foreloop")
-            .accessibilityAddTraits(.isHeader)
-            .padding(.trailing, keys ? 18 : 10)
-            if !BuildVariant.isDaily { TestBuildBadge(style: style, compact: compact).padding(.trailing, 8) }
-            HStack(spacing: 0) {
-                PilotBandControl(icon: .folder, key: keys ? InterfaceLanguage.text("Project") : nil, value: model.activeProjectName,
-                                 showsChevron: true, selected: model.showProjects, style: style) { model.toggleProjects() }
-                    .frame(minWidth: 94)
-                    .accessibilityLabel("Project: \(model.activeProjectName)")
-                    .help("\(model.activeProjectName) · \(InterfaceLanguage.text("Find Project")) (\(model.shortcut(.projects).label))")
-                if keys { PilotDot(style: style, spacing: 3) }
-                PilotLayoutControl(model: model, style: style, showsKey: keys)
-            }
-            .layoutPriority(1)
-            WorkspaceActions(model: model, style: style).frame(maxWidth: .infinity)
-            HStack(spacing: 0) {
-                SoundControl(style: style)
-                PilotBandControl(icon: .shield, key: keys ? InterfaceLanguage.text("Approvals") : nil, value: model.channelPolicy.indicator, showsChevron: true,
-                                 selected: model.openWindows.contains(.approvals), style: style, action: model.showApprovals)
-                    .accessibilityLabel("Approvals: \(model.channelPolicy.displayName)")
-                    .help(model.channelPolicy.explanation)
-                if keys { PilotDot(style: style, spacing: 3) }
-                PilotBandControl(icon: .sidebar, key: keys ? InterfaceLanguage.text("Instruments") : nil, value: showsInstruments ? InterfaceLanguage.text("On") : InterfaceLanguage.text("Off"),
-                                 lamp: showsInstruments, selected: false, style: style) { model.toggleInstruments() }
-                    .accessibilityLabel(InterfaceLanguage.text("Instruments"))
-                    .accessibilityValue(showsInstruments ? InterfaceLanguage.text("Shown") : InterfaceLanguage.text("Hidden"))
-                    .help(Text(verbatim: "Toggle Instruments (\(model.shortcut(.instruments).label))"))
-                if keys { PilotDot(style: style, spacing: 3) }
-                PilotBandControl(icon: .looks, key: keys ? InterfaceLanguage.text("Look") : nil, value: style.look.preset.name, showsChevron: true,
-                                 selected: model.showThemeInspector, style: style) { model.showThemeInspector.toggle() }
-                    .accessibilityLabel("Look: \(style.look.preset.name)")
-                    .help("Toggle Looks (\(model.shortcut(.looks).label))")
-            }
-            .fixedSize()
-        }
-    }
-}
-
-/// The Layout control: the band's key and value, toggling Roadster's drawn square Layout popover (`roadster-B-layout-popover`).
-private struct PilotLayoutControl: View {
-    @ObservedObject var model: PilotModel
-    let style: WorkspaceStyle
-    let showsKey: Bool
-
-    var body: some View {
-        PilotBandControl(icon: .presets, key: showsKey ? InterfaceLanguage.text("Layout") : nil, value: model.workspaceLayout.name,
-                         showsChevron: true, selected: model.showLayoutPopover, style: style) {
-            InterfaceSounds.shared.play(model.showLayoutPopover ? .dismissPicker : .layoutPicker)
-            model.showLayoutPopover.toggle()
-        }
-        .fixedSize()
-        .anchorPreference(key: LayoutAnchorKey.self, value: .bounds) { $0 }
-        .accessibilityLabel("Layout: \(model.workspaceLayout.name)")
-        .accessibilityValue(model.showLayoutPopover ? "Expanded" : "Collapsed")
-        .accessibilityHint("Shows the four layouts")
-        .help("Choose the terminal layout")
-    }
-}
-
 /// Roadster's drawn Layout popover (study B, Tesla frame 04 SELECT / ACTIVE tiles): pure 0 pt square frame in the
 /// Look's panel tone, full keyboard arrow/Return/Escape navigation, VoiceOver labels, and background-only shadow so
 /// all tile typography stays crisp vector CoreText.
@@ -111,21 +16,21 @@ struct PilotLayoutPopover: View {
 
     var body: some View {
         let layouts = WorkspaceLayout.allCases
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Gap.close) {
             HStack {
                 Text(verbatim: InterfaceLanguage.text("Layout"))
-                    .font(PilotType.reading(11.5))
+                    .font(PilotType.reading(.label))
                     .foregroundStyle(style.ink)
                 Spacer(minLength: 0)
                 PilotLabel(text: "\(layouts.count) modes", size: 10.5, style: style)
             }
-            .padding(.bottom, 2)
+            .padding(.bottom, Gap.hair)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(style.rim).frame(height: 1)
+                WorkspaceRule(.quiet)
             }
             .accessibilityHidden(true)
 
-            VStack(spacing: 8) {
+            VStack(spacing: Gap.close) {
                 ForEach(Array(layouts.enumerated()), id: \.element.id) { index, layout in
                     PilotLayoutTile(
                         layout: layout,
@@ -141,18 +46,18 @@ struct PilotLayoutPopover: View {
                 }
             }
         }
-        .padding(10)
+        .padding(Gap.inside)
         .frame(width: 224, alignment: .leading)
         .background {
             Rectangle()
                 .fill(Color(hex: style.pilot.panel))
-                .shadow(color: .black.opacity(style.isDark ? 0.48 : 0.18), radius: 24, y: 16)
+                .castShadow(.menu, style)
         }
         .overlay(alignment: .top) {
-            Rectangle().fill(style.rim).frame(height: 1).allowsHitTesting(false)
+            WorkspaceRule(.frame).allowsHitTesting(false)
         }
         .overlay {
-            Rectangle().strokeBorder(style.bracket, lineWidth: 1).allowsHitTesting(false)
+            Rectangle().strokeBorder(style.bracket, lineWidth: LineWeight.rule).allowsHitTesting(false)
         }
         .onAppear {
             focusedLayout = model.workspaceLayout
@@ -172,7 +77,7 @@ struct PilotLayoutPopover: View {
         .onKeyPress(.return) { model.selectLayout(focusedLayout ?? model.workspaceLayout); return .handled }
         .onExitCommand { model.showLayoutPopover = false }
         .background {
-            Button("Close Layout Menu") { model.showLayoutPopover = false }
+            Button(InterfaceLanguage.text("Close Layout Menu")) { model.showLayoutPopover = false }
                 .keyboardShortcut(.cancelAction)
                 .opacity(0)
                 .frame(width: 0, height: 0)
@@ -180,7 +85,7 @@ struct PilotLayoutPopover: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Layout picker")
+        .accessibilityLabel(InterfaceLanguage.text("Layout picker"))
     }
 }
 
@@ -200,31 +105,31 @@ private struct PilotLayoutTile: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .bottom, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .bottom, spacing: Gap.close) {
+                VStack(alignment: .leading, spacing: Gap.hair) {
                     PilotKey(text: active ? InterfaceLanguage.text("Active") : InterfaceLanguage.text("Select"), color: active ? style.ink : style.secondary,
                              size: 10)
                     Text(verbatim: layout.name)
-                        .font(PilotType.tab(13, weight: active ? .semibold : .medium))
+                        .font(PilotType.tab(.text, weight: active ? .semibold : .medium))
                         .foregroundStyle(active || hovered ? style.ink : style.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 6) {
+                Spacer(minLength: Gap.close)
+                HStack(spacing: Gap.close) {
                     Text(verbatim: code)
-                        .font(PilotType.value(10, weight: .regular))
+                        .font(PilotType.value(.label, weight: .regular))
                         .foregroundStyle(style.secondary)
                     if active {
                         PilotDiamondMark()
-                            .fill(style.focus)
+                            .fill(style.signal)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
                     }
                 }
-                .padding(.bottom, 2)
+                .padding(.bottom, Gap.hair)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, Gap.inside)
+            .padding(.vertical, Gap.close)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tileBackground)
             .overlay(alignment: .top) {
@@ -234,15 +139,15 @@ private struct PilotLayoutTile: View {
             }
             .overlay {
                 if active {
-                    Rectangle().strokeBorder(style.ink, lineWidth: increased ? 2 : 1.5)
+                    Rectangle().strokeBorder(style.ink, lineWidth: increased ? LineWeight.strong : LineWeight.frame)
                 } else if increased {
-                    Rectangle().strokeBorder(style.bracket, lineWidth: 1)
+                    Rectangle().strokeBorder(style.bracket, lineWidth: LineWeight.rule)
                 }
             }
-            .shadow(color: active && style.isDark && !increased ? .black.opacity(0.32) : .clear, radius: 8)
+            .shadow(color: active && style.isDark && !increased ? .black.opacity(Light.mid) : .clear, radius: 8)
             .overlay {
                 if focused {
-                    Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: 2)
+                    Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: LineWeight.strong)
                 }
             }
             .contentShape(Rectangle())
@@ -251,7 +156,7 @@ private struct PilotLayoutTile: View {
         .focusEffectDisabled()
         .onHover { hovered = $0 }
         .accessibilityIdentifier("layout.option." + layout.rawValue)
-        .accessibilityLabel("\(layout.name) layout")
+        .accessibilityLabel(InterfaceLanguage.text("Layout") + ": " + layout.name)
         .accessibilityValue(active ? InterfaceLanguage.text("Active") : InterfaceLanguage.text("Select"))
         .accessibilityAddTraits(active ? [.isSelected] : [])
     }
@@ -263,102 +168,27 @@ private struct PilotLayoutTile: View {
     }
 }
 
-/// One control in a status band: a Capsa glyph, a key in mist, the value, and a chevron for menus. Instruments
-/// shows a square annunciator lamp (filled in the signal while on, hollow bracket outline while off).
-struct PilotBandControl: View {
-    let icon: WorkspaceIcon
-    var key: String?
-    let value: String
-    var showsChevron = false
-    var lamp: Bool? = nil
-    var selected = false
-    let style: WorkspaceStyle
-    let action: () -> Void
+/// Seats a group on the display's upper edge: as high as the curve runs there, and turned to lie along it.
+struct PilotArcSeat: ViewModifier {
+    nonisolated static let space = "pilot.band"
+    let bow: CGFloat
 
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Button(action: action) { EmptyView() }
-            .buttonStyle(PilotBandControlStyle(icon: icon, key: key, value: value, showsChevron: showsChevron, lamp: lamp,
-                                               selected: selected, focused: focused, style: style))
-            .focused($focused)
-            .focusEffectDisabled()
+    func body(content: Content) -> some View {
+        content.visualEffect { [bow] content, proxy in
+            let width = proxy.bounds(of: .named(Self.space))?.width ?? 0
+            // The glass reaches 31 pt past the band at each end, less the 4 pt of its corners.
+            let half = width / 2 + 31
+            let u = width > 0 ? (proxy.frame(in: .named(Self.space)).midX - width / 2) / half : 0
+            return content
+                .rotationEffect(.radians(atan(-2 * bow * u / half)))
+                .offset(y: -bow * u * u)
+        }
     }
 }
 
-private struct PilotBandControlStyle: ButtonStyle {
-    let icon: WorkspaceIcon
-    let key: String?
-    let value: String
-    let showsChevron: Bool
-    let lamp: Bool?
-    let selected: Bool
-    let focused: Bool
-    let style: WorkspaceStyle
-
-    func makeBody(configuration: Configuration) -> some View {
-        PilotBandControlFace(icon: icon, key: key, value: value, showsChevron: showsChevron, lamp: lamp,
-                             lit: selected || configuration.isPressed, focused: focused, style: style)
-    }
-}
-
-private struct PilotBandControlFace: View {
-    let icon: WorkspaceIcon
-    let key: String?
-    let value: String
-    let showsChevron: Bool
-    let lamp: Bool?
-    let lit: Bool
-    let focused: Bool
-    let style: WorkspaceStyle
-    @State private var hovered = false
-
-    var body: some View {
-        HStack(spacing: 7) {
-            CapsaGlyph(icon: icon, style: style.look.icons, size: 13, layout: .roadster)
-                .foregroundStyle(lit || hovered ? style.ink : style.secondary)
-            VStack(alignment: .leading, spacing: 0) {
-                if let key { PilotKey(text: key, color: style.mist) }
-                HStack(spacing: 5) {
-                    if let lamp {
-                        Group {
-                            if lamp {
-                                Rectangle().fill(style.focus)
-                            } else {
-                                Rectangle().strokeBorder(style.bracket, lineWidth: 1)
-                            }
-                        }
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                    }
-                    Text(verbatim: value)
-                        .font(PilotType.reading(12))
-                        .foregroundStyle(style.ink)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            if showsChevron {
-                CapsaGlyph(icon: .chevron, style: style.look.icons, size: 11)
-                    .foregroundStyle(style.secondary)
-            }
-        }
-        .padding(.horizontal, 9)
-        .frame(height: key == nil ? 26 : 32)
-        .background(lit ? style.elevated : .clear, in: Rectangle())
-        .overlay {
-            Rectangle().strokeBorder(lit ? style.focus : hovered ? style.bracket : .clear, lineWidth: 1)
-        }
-        .overlay {
-            if focused { Rectangle().inset(by: -2).strokeBorder(style.focus, lineWidth: 2) }
-        }
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-    }
-}
-
-/// A central Space identifier sits on the same axis as the two instrument banks.
-/// The wings carry the current location and terminal telemetry, with the path dropping first.
+/// The band along the top of the display. The Space stands on the axis between the two instrument banks, with the pages
+/// on either side of it: Agents and Channels, then Work and Activity. The session's readings keep the outer left and
+/// Settings and Tools the outer right, so both wings follow the arc.
 struct PilotSessionBand: View {
     @ObservedObject var model: PilotModel
     @ObservedObject var space: SpaceRuntime
@@ -374,69 +204,76 @@ struct PilotSessionBand: View {
         let launch: String
     }
 
+    private var browsing: Bool { model.page != nil }
+
     var body: some View {
         let current = branchPlace == place ? branch : nil
         GeometryReader { geometry in
-            let width = min(390, geometry.size.width * 0.38)
-            let wing = max(0, (geometry.size.width - width) / 2 - 24)
+            let width = min(300, geometry.size.width * 0.24)
+            let wing = max(0, (geometry.size.width - width) / 2)
             HStack(spacing: 0) {
-                ViewThatFits(in: .horizontal) {
-                    readings(branch: current, path: true)
-                    readings(branch: current, path: false)
-                    reading(InterfaceLanguage.text("Project"), projectName, word: true)
-                    Text(verbatim: projectName)
-                        .font(PilotType.reading(12)).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(style.ink).help(projectName)
-                }
-                .frame(width: wing, alignment: .leading)
-                .rotationEffect(.radians(2.75 * bow / max(1, geometry.size.width)), anchor: .leading)
-                .offset(y: -bow * 0.88)
-                HStack(spacing: 9) {
-                    SpaceMark(spaceID: space.id, size: 15, iconStyle: style.look.icons)
-                    Text(verbatim: space.definition.name)
-                        .font(PilotType.title(13, weight: .bold)).tracking(0.45)
-                        .minimumScaleFactor(0.76).lineLimit(1).truncationMode(.middle)
-                }
-                .foregroundStyle(style.ink)
-                .padding(.horizontal, 6)
-                .frame(width: width, height: PilotMetrics.sessionBandHeight)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(style.focus).frame(width: 42, height: 2)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(space.definition.name)
-                .accessibilityAddTraits(.isHeader)
-                .help(space.definition.name)
-                HStack(spacing: 0) {
-                    state
-                    PilotDot(style: style)
-                    if let terminal = space.terminalState {
-                        PilotGridReading(terminal: terminal, style: style)
-                    } else {
-                        reading(InterfaceLanguage.text("Grid"), "--", quiet: true)
+                HStack(spacing: Gap.inside) {
+                    ViewThatFits(in: .horizontal) {
+                        readings(branch: current, grid: true)
+                        readings(branch: current, grid: false)
+                        readings(branch: nil, grid: false)
                     }
+                    .modifier(PilotArcSeat(bow: bow))
+                    Spacer(minLength: 0)
+                    HeaderKeys(model: model, places: [.agents, .channels], tools: false).modifier(PilotArcSeat(bow: bow)).layoutPriority(1)
                 }
-                .frame(width: wing, alignment: .trailing)
-                .rotationEffect(.radians(-2.75 * bow / max(1, geometry.size.width)), anchor: .trailing)
-                .offset(y: -bow * 0.88)
+                .frame(width: wing)
+                centre
+                    .frame(width: width, height: PilotMetrics.sessionBandHeight)
+                HStack(spacing: Gap.inside) {
+                    HeaderKeys(model: model, places: [.work, .activity], tools: false).modifier(PilotArcSeat(bow: bow)).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    HeaderKeys(model: model, places: []).modifier(PilotArcSeat(bow: bow))
+                }
+                .frame(width: wing)
             }
-            .padding(.horizontal, 24)
             .frame(height: PilotMetrics.sessionBandHeight)
+            .coordinateSpace(.named(PilotArcSeat.space))
         }
+        .padding(.horizontal, style.gaps.section)
         .frame(height: PilotMetrics.sessionBandHeight)
         .task(id: place) { await readBranch(for: place) }
     }
 
-    private func readings(branch: String?, path: Bool) -> some View {
+    /// The Space, or the way back to it.
+    @ViewBuilder private var centre: some View {
+        if browsing {
+            TerminalKey(model: model)
+        } else {
+            HStack(spacing: Gap.close) {
+                SpaceMark(spaceID: space.id, size: style.glyphs.control, iconStyle: style.look.icons)
+                Text(verbatim: space.definition.name)
+                    .font(PilotType.title(.title, weight: .bold))
+                    .minimumScaleFactor(0.85).lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(style.ink)
+            .padding(.horizontal, Gap.close)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(style.signal).frame(width: 42, height: LineWeight.strong)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(space.definition.name)
+            .accessibilityAddTraits(.isHeader)
+            .help(space.definition.name)
+        }
+    }
+
+    private func readings(branch: String?, grid: Bool) -> some View {
         HStack(spacing: 0) {
-            reading(InterfaceLanguage.text("Project"), projectName, word: true)
+            SessionStatus(status: space.terminalStatus)
             if let branch {
                 PilotDot(style: style)
-                reading(InterfaceLanguage.text("Branch"), branch)
+                reading(InterfaceLanguage.text("Branch"), branch, help: place.current)
             }
-            if path && displayedPath != projectName {
+            if grid, let terminal = space.terminalState {
                 PilotDot(style: style)
-                reading(reportedPath == nil ? InterfaceLanguage.text("Launch path") : InterfaceLanguage.text("Path"), displayedPath, key: InterfaceLanguage.text("Path"), help: place.current)
+                PilotGridReading(terminal: terminal, style: style)
             }
         }
         .fixedSize()
@@ -447,10 +284,10 @@ struct PilotSessionBand: View {
     /// a path) keeps the terminal's monospace.
     private func reading(_ name: String, _ value: String, key: String? = nil, help: String? = nil,
                          quiet: Bool = false, word: Bool = false) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Gap.close) {
             PilotLabel(text: key ?? name, style: style)
             Text(verbatim: value)
-                .font(word ? PilotType.reading(11.5) : PilotType.value(12, weight: .semibold))
+                .font(word ? PilotType.reading(.label) : PilotType.value(.label, weight: .semibold))
                 .foregroundStyle(quiet ? style.secondary : style.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -462,37 +299,6 @@ struct PilotSessionBand: View {
         .help(help ?? value)
     }
 
-    /// The mark and status word communicate state independently of hue.
-    private var state: some View {
-        let status = space.terminalStatus
-        let wordColor: Color = switch status {
-        case .open: Color(hex: style.pilot.statusWord)
-        case .starting: style.mist
-        case .ready: style.secondary
-        case .unavailable: style.alert
-        }
-        return HStack(spacing: 7) {
-            Group {
-                switch status {
-                case .open: Circle().fill(style.ok)
-                case .starting: Rectangle().fill(style.mist)
-                case .ready: Rectangle().strokeBorder(style.bracket, lineWidth: 1)
-                case .unavailable: Rectangle().strokeBorder(style.alert, lineWidth: 1)
-                }
-            }
-            .frame(width: 6, height: 6)
-            PilotKey(text: status.label, color: wordColor)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Terminal status")
-        .accessibilityValue(status.label)
-    }
-
-    private var projectName: String {
-        let name = URL(fileURLWithPath: model.activeProjectPath).lastPathComponent
-        return name.isEmpty ? InterfaceLanguage.text("None") : name
-    }
-
     private var reportedPath: String? {
         guard let path = space.reportedDirectory, path.hasPrefix("/"),
               !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
@@ -502,17 +308,6 @@ struct PilotSessionBand: View {
     private var place: BranchPlace {
         let launch = space.sessionDirectory ?? model.activeProjectPath
         return BranchPlace(current: reportedPath ?? launch, launch: launch)
-    }
-
-    /// The path as the Workstation and Silo show it: relative to the folder above the launch path when inside it,
-    /// otherwise from the home folder.
-    private var displayedPath: String {
-        let current = URL(fileURLWithPath: place.current).pathComponents
-        let root = URL(fileURLWithPath: place.launch).deletingLastPathComponent().pathComponents
-        if current.count > root.count, current.starts(with: root) {
-            return current.dropFirst(root.count).joined(separator: "/")
-        }
-        return (place.current as NSString).abbreviatingWithTildeInPath
     }
 
     private func readBranch(for place: BranchPlace) async {
@@ -535,16 +330,16 @@ private struct PilotGridReading: View {
 
     var body: some View {
         let value = terminal.surfaceSize.map { "\($0.columns) × \($0.rows)" } ?? "--"
-        HStack(spacing: 7) {
+        HStack(spacing: Gap.close) {
             PilotLabel(text: InterfaceLanguage.text("Grid"), style: style)
             Text(verbatim: value)
-                .font(PilotType.value(12, weight: .semibold))
+                .font(PilotType.value(.label, weight: .semibold))
                 .foregroundStyle(style.ink)
                 .lineLimit(1)
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Terminal grid")
+        .accessibilityLabel(InterfaceLanguage.text("Terminal grid"))
         .accessibilityValue(terminal.surfaceSize.map { "\($0.columns) columns by \($0.rows) rows" } ?? "Not available")
     }
 }

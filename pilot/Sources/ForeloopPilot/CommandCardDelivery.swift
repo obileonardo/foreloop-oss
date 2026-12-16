@@ -23,44 +23,32 @@ struct CommandCardReview: View {
     @ObservedObject var model: PilotModel
     let delivery: CommandCardDelivery
     let style: WorkspaceStyle
-    @Environment(\.severanceProgramSize) private var programSize
     @State private var failed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SurfaceTitle(delivery.staged ? "Command card draft" : "Send command card", style: style)
-            Text(delivery.target.label).font(style.uiFont(size: 14, weight: .semibold))
-            Text(delivery.target.directory).lineLimit(2).foregroundStyle(style.secondary)
-                .help(delivery.target.directory)
-            ScrollView {
-                Text(delivery.card.text).font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading).padding(9)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-            .overlay(RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(style.border, lineWidth: 1))
-            if failed {
-                Text("This pane changed or its agent ended. Choose a running pane again.").foregroundStyle(style.alert)
-            } else {
-                Text(delivery.staged ? "Copy the draft, then paste it into this agent when ready." :
-                        "Stage this text beside the agent’s prompt. You choose when to paste and submit it.")
-                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-            }
-            HStack {
-                Button(delivery.staged ? "Close" : "Cancel", action: model.closeCommandCardReview)
-                Spacer()
-                if delivery.staged {
-                    Button("Copy Draft") { if !model.copyCommandCardDraft() { failed = true } }
-                } else {
-                    Button("Stage Draft") { if !model.approveCommandCard() { failed = true } }
-                        .disabled(failed)
+        SheetFrame(delivery.staged ? "Command Card Draft" : "Send Command Card", icon: .terminal, width: \.sheet, height: SheetHeight.medium,
+                   onClose: model.closeCommandCardReview) {
+            VStack(alignment: .leading, spacing: Gap.inside) {
+                VStack(alignment: .leading, spacing: Gap.hair) {
+                    SectionTitle(delivery.target.label)
+                    Text(verbatim: delivery.target.directory).font(style.monoFont(.label)).foregroundStyle(style.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(delivery.target.directory)
                 }
+                WorkspaceScroll { SheetText(text: delivery.card.text, inset: true) }
+                SheetNote(delivery.staged ? "Copy the draft, then paste it into this agent when ready."
+                              : "Stage this text beside the agent’s prompt. You choose when to paste and submit it.")
+            }
+            .padding(style.gaps.group)
+        } foot: {
+            SheetStatus(failed ? "This pane changed or its agent ended. Choose a running pane again." : nil, alert: true)
+            WorkspaceButton(delivery.staged ? "Close" : "Cancel", action: model.closeCommandCardReview)
+            if delivery.staged {
+                WorkspaceButton("Copy Draft", role: .primary) { if !model.copyCommandCardDraft() { failed = true } }
+            } else {
+                WorkspaceButton("Stage Draft", role: .primary) { if !model.approveCommandCard() { failed = true } }
+                    .disabled(failed)
             }
         }
-        .padding(14).foregroundStyle(style.ink).font(style.uiFont(size: 13))
-        .frame(width: min(580, programSize?.width ?? 580), height: min(400, programSize?.height ?? 400))
-        .background(style.sidebar)
-        .onExitCommand(perform: model.closeCommandCardReview)
     }
 }
 
@@ -70,16 +58,16 @@ struct CommandCardDraftBar: View {
     let style: WorkspaceStyle
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("Command card draft").font(style.uiFont(size: 12, weight: .semibold))
-            Text(delivery.card.command).font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(style.secondary).lineLimit(1)
-            Spacer()
-            Button("Review Draft") { model.showStagedCommandCard() }
-            Button("Copy Draft") { _ = model.copyCommandCardDraft() }
-            WorkspaceIconButton(icon: .close, label: "Dismiss command card draft", style: style, size: 24,
-                                action: model.dismissCommandCardDraft)
+        HStack(spacing: Gap.close) {
+            Text(verbatim: InterfaceLanguage.text("Command Card Draft")).font(style.uiFont(.text, weight: .medium)).lineLimit(1)
+            Text(verbatim: delivery.card.command).font(style.monoFont(.label))
+                .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.tail).help(delivery.card.command)
+            Spacer(minLength: Gap.close)
+            WorkspaceButton("Review Draft", size: .small) { model.showStagedCommandCard() }
+            WorkspaceButton("Copy Draft", size: .small) { _ = model.copyCommandCardDraft() }
+            WorkspaceIconButton(icon: .close, label: "Dismiss command card draft", size: .small, action: model.dismissCommandCardDraft)
         }
-        .padding(.horizontal, 10).padding(.vertical, 5).background(style.sidebar).foregroundStyle(style.ink)
+        .padding(.horizontal, Gap.inside).frame(height: Height.bar).background(style.sidebar).foregroundStyle(style.ink)
+        .overlay(alignment: .top) { WorkspaceRule() }
     }
 }

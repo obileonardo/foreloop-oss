@@ -2,72 +2,6 @@ import ForeloopCore
 import GhosttyTerminal
 import SwiftUI
 
-struct TerminalTabsBar: View {
-    @ObservedObject var space: SpaceRuntime
-    let model: PilotModel
-    let style: WorkspaceStyle
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
-                            tabButton(tab, position: index + 1).id(tab.id)
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .onChange(of: space.activeTabID, initial: true) { _, id in
-                    if let id { proxy.scrollTo(id, anchor: .center) }
-                }
-            }
-            Button(InterfaceLanguage.text("New Tab"), action: model.newTab)
-                .quietButton(style)
-                .fixedSize()
-        }
-        .font(style.uiFont(size: 12, weight: .medium))
-        .foregroundStyle(style.ink)
-        .padding(.horizontal, 8)
-        .frame(height: 36)
-        .background(style.consoleReadout)
-        .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1) }
-    }
-
-    private func tabButton(_ tab: TerminalTab, position: Int) -> some View {
-        let selected = tab.id == space.activeTabID
-        let folder = space.folderLabel(for: tab.selectedPaneID, among: space.tabs.map(\.selectedPaneID))
-        return HStack(spacing: 3) {
-            Button { model.selectTab(tab.id) } label: {
-                Text(verbatim: tab.name ?? "\(folder) \(position)")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 7)
-                    .frame(maxWidth: 210)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-            }
-            .quietButton(style)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .tabPreview(tab, in: space, model: model)
-            .draggable(tab.id.uuidString)
-            WorkspaceIconButton(icon: .close, label: "Close tab \(position)", style: style, size: 24) {
-                model.closeTab(tab.id)
-            }
-        }
-        .padding(.trailing, 3)
-        .foregroundStyle(selected ? style.ink : style.secondary)
-        .background(selected ? style.elevated : .clear, in: .rect(cornerRadius: style.controlRadius))
-        .overlay(alignment: .bottom) {
-            if selected { Rectangle().fill(style.focus).frame(height: 1).allowsHitTesting(false) }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            guard let token = items.first, let source = UUID(uuidString: token) else { return false }
-            return space.moveTab(source, to: tab.id)
-        }
-    }
-}
-
 struct TerminalPaneBar: View {
     @ObservedObject var space: SpaceRuntime
     let model: PilotModel
@@ -75,10 +9,10 @@ struct TerminalPaneBar: View {
 
     var body: some View {
         let panes = space.activeTab?.layout.paneIDs ?? []
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Gap.tight) {
                         ForEach(Array(panes.enumerated()), id: \.element) { index, id in
                             PaneButton(space: space, model: model, style: style,
                                        id: id, index: index, panes: panes).id(id)
@@ -91,18 +25,15 @@ struct TerminalPaneBar: View {
                 }
             }
             if space.zoomedPaneID == nil {
-                Button(space.floatingPane == nil ? "Float Pane" : "Dock Pane", action: model.togglePaneFloat)
-                    .quietButton(style).fixedSize()
+                WorkspaceButton(space.floatingPane == nil ? "Float Pane" : "Dock Pane", role: .quiet, size: .small, action: model.togglePaneFloat)
             }
             if space.floatingPane == nil {
-                Button(space.zoomedPaneID == nil ? "Zoom Pane" : "Restore Panes", action: model.togglePaneZoom)
-                    .quietButton(style).fixedSize()
+                WorkspaceButton(space.zoomedPaneID == nil ? "Zoom Pane" : "Restore Panes", role: .quiet, size: .small, action: model.togglePaneZoom)
             }
         }
-        .padding(.horizontal, 8).frame(height: 31)
-        .font(style.uiFont(size: 11, weight: .medium))
-        .background(style.consoleReadout)
-        .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1) }
+        .padding(.horizontal, Gap.close).frame(height: Height.large)
+        .background { TabStripGround() }
+        .overlay(alignment: .bottom) { WorkspaceRule(.quiet) }
     }
 }
 
@@ -120,19 +51,17 @@ private struct PaneButton: View {
         let selected = space.activeTab?.selectedPaneID == id
         let folder = space.activeTab?.paneNames?[id] ?? space.folderLabel(for: id, among: panes)
         Button { model.focusPane(id) } label: {
-            HStack(spacing: 5) {
-                CapsaGlyph(icon: .terminal, style: style.look.icons, size: 13)
+            HStack(spacing: Gap.tight) {
+                CapsaGlyph(icon: .terminal, size: style.glyphs.control)
                 Text(verbatim: "\(index + 1)  \(folder)").lineLimit(1).truncationMode(.middle).frame(maxWidth: 154)
             }
-            .padding(.horizontal, 7).frame(height: 24).contentShape(Rectangle())
+            .font(style.uiFont(.label, weight: selected ? .semibold : .medium))
+            .padding(.horizontal, Gap.close).frame(height: Height.small).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceBareStyle())
         .foregroundStyle(selected ? style.ink : style.secondary)
-        .background(selected ? style.elevated : .clear, in: .rect(cornerRadius: style.controlRadius))
-        .overlay(alignment: .bottom) {
-            if selected { Rectangle().fill(style.focus).frame(height: 1).allowsHitTesting(false) }
-        }
-        .accessibilityLabel("Pane \(index + 1), \(folder)")
+        .background { TabFace(state: ControlState(selected: selected)) }
+        .accessibilityLabel(InterfaceLanguage.format("Pane %@", String(index + 1)) + ", " + folder)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(space.floatingPane != nil ? "Select a pane. Dock before rearranging." : space.zoomedPaneID == nil ? "Drag to an edge to move, or the center to swap." : "Select a pane to restore the split.")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { space.paneButtons[id] = $0 }
@@ -185,7 +114,7 @@ struct PaneCommands: View {
     @ObservedObject var space: SpaceRuntime
 
     var body: some View {
-        Menu("Go to Pane") {
+        Menu(InterfaceLanguage.text("Go to Pane")) {
             ForEach(space.paneDestinations) { destination in
                 Button(destination.title) {
                     model.selectPreviewPane(destination.id, tab: destination.tab, in: space)
@@ -194,7 +123,7 @@ struct PaneCommands: View {
         }
         .disabled(!model.canChangeSpacePair || space.tabs.isEmpty)
         if let tab = space.activeTab, tab.layout.paneIDs.count > 1, model.workspaceMode != .focus {
-            Menu("Move Pane") {
+            Menu(InterfaceLanguage.text("Move Pane")) {
                 PaneMoveCommands(space: space, model: model, source: tab.selectedPaneID)
             }
             .disabled(!model.canChangeSpacePair || space.zoomedPaneID != nil || space.floatingPane != nil)
@@ -241,13 +170,13 @@ private struct FloatingPaneTitle: View {
 
     var body: some View {
         let folder = space.folderLabel(for: id, among: space.activeTab?.layout.paneIDs ?? [])
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             Text(verbatim: folder)
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .accessibilityLabel("Floating pane, \(folder)")
-                .help("Drag to move this pane")
+                .accessibilityLabel(InterfaceLanguage.text("Floating pane") + ", " + folder)
+                .help(InterfaceLanguage.text("Drag to move this pane"))
                 .onTapGesture { focus() }
                 .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
                     .updating($dragging) { _, held, _ in held = true }
@@ -260,18 +189,18 @@ private struct FloatingPaneTitle: View {
                         space.floatingPane = origin?.moved(by: value.translation, in: size)
                     })
                 .onChange(of: dragging) { _, active in if !active { origin = nil } }
-            Button("Dock") {
+            Button(InterfaceLanguage.text("Dock")) {
                 focus()
                 if model.activeSpace === space { model.togglePaneFloat() }
             }
-            .quietButton(style).fixedSize()
+            .buttonStyle(WorkspaceButtonStyle(role: .quiet)).fixedSize()
         }
-        .font(style.uiFont(size: 11, weight: .medium))
+        .font(style.uiFont(.label, weight: .medium))
         .foregroundStyle(style.ink)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Gap.inside)
         .frame(height: FloatingPane.header)
         .background(style.consoleReadout)
-        .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: .bottom) { WorkspaceRule(.frame).allowsHitTesting(false) }
     }
 
     private func focus() {
@@ -328,6 +257,9 @@ struct SpaceTerminals: View {
                                                   name: space.definition.name, style: style)
                             }
                         }
+                        .overlay(alignment: .bottom) {
+                            if paneVisible && !model.showSpaceOverview { FreshStartNotice(selection: pane.selection, style: style) }
+                        }
                         .clipped()
                         .padding(.top, floated ? FloatingPane.header : 0)
                         .background {
@@ -340,7 +272,7 @@ struct SpaceTerminals: View {
                         }
                         .overlay {
                             if paneVisible && activeIDs.count > 1 && pane.id == space.activePane?.id {
-                                Rectangle().strokeBorder(style.focus.opacity(0.75), lineWidth: 1)
+                                Rectangle().strokeBorder(style.focus.opacity(Light.strong), lineWidth: LineWeight.rule)
                                     .allowsHitTesting(false)
                             } else if floated {
                                 Rectangle().strokeBorder(style.border).allowsHitTesting(false)
@@ -355,13 +287,13 @@ struct SpaceTerminals: View {
                 }
                 if focused && visible, let drop = space.paneDropPreview {
                     Rectangle()
-                        .fill(style.focus.opacity(0.16))
-                        .overlay(Rectangle().strokeBorder(style.focus, lineWidth: 2))
+                        .fill(style.focus.opacity(Light.soft))
+                        .overlay(Rectangle().strokeBorder(style.focus, lineWidth: LineWeight.strong))
                         .overlay {
                             Text(drop.placement.rawValue)
-                                .font(style.uiFont(size: 12, weight: .semibold))
+                                .font(style.uiFont(.label, weight: .semibold))
                                 .foregroundStyle(style.ink)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .padding(.horizontal, Gap.inside).padding(.vertical, Gap.close)
                                 .background(style.elevated, in: .rect(cornerRadius: style.controlRadius))
                         }
                         .frame(width: drop.frame.width, height: drop.frame.height)

@@ -33,13 +33,13 @@ struct SiloSculpture: View {
         let n = min(360, max(80, Int((side * 2).rounded())))
         let angle = Float(yaw), tilt = Float(pitch)
         let blink = Float(max(0, min(1, openness)))
-        let tint = portrait.tint.map(Color.init(hex:)) ?? style.collaborationFill
+        let tint = portrait.pigment(style)
         let palette = [style.terminal, tint, style.ink].map { $0.resolve(in: EnvironmentValues()) }
         let key = "\(person.rawValue)/\(portrait.eyes.rawValue)/\(n)/\(angle)/\(tilt)/\(blink)/\(palette)" as NSString
         if let image = Self.frames.object(forKey: key) { return image }
         guard let model = Bust.models[person] else { return nil }
         let renderer = BustRaster(size: n, yaw: angle, pitch: tilt)
-        guard let image = renderer.draw(model, palette: palette, eyes: portrait.eyes, blink: blink) else { return nil }
+        guard let image = renderer.draw(model, palette: palette, mood: portrait.eyes.mood, blink: blink) else { return nil }
         Self.frames.setObject(image, forKey: key, cost: n * n * 4)
         return image
     }
@@ -165,7 +165,6 @@ private struct Bust {
                 return Vertex(position: p, normal: n, reflectance: shape.tone * (0.58 + 0.51 * rim + 0.25 * fold))
             }
         }
-        brows()
     }
 
     private static func sphere(_ u: Float, _ v: Float) -> Point3 {
@@ -187,21 +186,41 @@ private struct Bust {
         }
     }
 
-    private mutating func brows() {
+    /// The face is cast once and its expression is drawn on it: brows, then the mouth along the lips' own edge.
+    /// `weight` thickens both on a small portrait, where a true line would be thinner than a pixel.
+    mutating func express(_ mood: PortraitMood, weight: Float) {
         let brow = [55, 65, 52, 53, 46, 70].map { vertices[$0].position }
-        let full: Float = person == .beard || person == .crop ? 0.79 : person == .bob || person == .bun ? 0.37 : 0.53
-        let slant: Float = person == .cap || person == .crop ? 0.46 : person == .beanie ? -0.22 : 0
-        let lifted = person == .wave || person == .beanie
+        let full: Float = person == .beard || person == .crop ? 0.79 : person == .bob || person == .bun ? 0.45 : 0.6
+        let cocked = mood.frown == 0 && (person == .wave || person == .beanie)
+        let raise = Float(mood.brow), frown = Float(mood.frown)
         for sign: Float in [-1, 1] {
             grid(18, 2) { u, v in
                 var p = Self.along(brow, u)
                 p.x *= sign
-                p.y += full * (v - 0.42) * (1 - u * u) + 0.18 * sin(4 * u)
-                p.y += slant * (u - 0.5) + (lifted && sign > 0 ? 0.28 : 0)
-                p.z += 0.35
-                return Vertex(position: p, normal: Point3(0, 0, 1), reflectance: 0.10)
+                p.y += full * weight * (v - 0.42) * (1 - 0.8 * u * u) + 0.18 * sin(4 * u)
+                p.y += 0.95 * raise - frown * 1.5 * (0.72 - u) + (cocked && sign > 0 ? 0.35 : 0)
+                p.z += 0.45
+                return Vertex(position: p, normal: .zero, reflectance: 0.08)
             }
         }
+
+        let upper = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308].map { vertices[$0].position }
+        let smile = Float(mood.smile), parted = Float(mood.parted)
+        let round = parted > 0.5 && smile < 0.5
+        let wide: Float = round ? 0.46 : 1 + 0.22 * smile
+        let deep: Float = parted > 0.5 ? (round ? 1.55 : 1.75) : 0.24 * weight
+        func lip(_ u: Float, _ v: Float, _ z: Float, _ shade: Float) -> Vertex {
+            var p = Self.along(upper, u)
+            let edge = abs(u - 0.5) * 2, bow = sqrt(max(0, 1 - edge * edge))
+            p.x *= wide
+            p.y += smile * 1.15 * edge * edge - 0.15 * smile
+            p.y += parted > 0.5 ? (round ? 0.75 : 0.25) * bow - v * deep * bow : (0.5 - v) * deep
+            p.z += z - 0.12 * edge
+            return Vertex(position: p, normal: .zero, reflectance: shade)
+        }
+        let bearded = person == .beard
+        grid(28, 5) { u, v in lip(u, v, 0.62, bearded && parted < 0.5 ? 0.9 : 0.04) }
+        if parted > 0.5 && smile > 0.5 { grid(24, 2) { u, v in lip(0.1 + 0.8 * u, 0.06 + 0.38 * v, 0.70, 1) } }
     }
 
     private static func along(_ line: [Point3], _ u: Float) -> Point3 {
@@ -210,26 +229,31 @@ private struct Bust {
         return line[i] + (line[i + 1] - line[i]) * (t - Float(i))
     }
 
-    mutating func eyes(_ expression: AgentProfile.Portrait.Eyes, blink: Float) {
+    mutating func eyes(_ mood: PortraitMood, blink: Float, weight: Float) {
         let upper = [133, 173, 157, 158, 159, 160, 161, 246, 33].map { vertices[$0].position }
         let lower = [133, 155, 154, 153, 145, 144, 163, 7, 33].map { vertices[$0].position }
-        let h = expression == .arcs ? 0 : blink * (expression == .bars ? 0.72 : 1)
+        let shut = mood.shut || blink < 0.12
+        let h = shut ? 0 : blink * Float(mood.lids) * (weight > 1 ? 1.45 : 1.18)
+        let iris: Float = weight > 1 ? 0.74 : 0.64
         for sign: Float in [-1, 1] {
-            grid(28, 10) { u, v in
+            grid(28, 12) { u, v in
                 let a = Self.along(upper, u), b = Self.along(lower, u)
                 let t = sin(.pi * u)
                 var p = (a + b) * 0.5
                 let dy = (a.y - b.y + t * 0.38) * (v - 0.5) * h
-                p.y += dy + (v - 0.5) * 0.21 + 0.13 * (1 - h) * t
-                p.z += 0.20 + 0.19 * t
-                let dx = p.x + 3.18 + (expression == .bars ? 0.21 * sign : 0)
+                p.y += dy + (v - 0.5) * 0.28 * weight + 0.13 * (1 - min(1, h)) * t
+                // A happy eye is a closed arc; a blink is a level line.
+                if mood.shut { p.y += 0.95 * t - 0.30 + (v - 0.5) * 0.16 }
+                // The inner corner comes down with the brow.
+                p.y -= Float(mood.frown) * 0.34 * (1 - u) * (v > 0.5 ? 1 : 0.4)
+                p.z += 0.22 + 0.19 * t
+                let dx = p.x + 3.18
                 let r = sqrt(dx * dx + dy * dy)
                 p.x *= sign
-                var value: Float = 0.76
-                if r < 0.55 { value = expression == .dots ? 0.11 : 0.36 }
-                if r < 0.29 || (r < 0.57 && r > 0.48) { value = 0.045 }
-                if abs(dx * sign + 0.14) < 0.084 && abs(dy - 0.15) < 0.085 { value = 1.25 }
-                if v > 0.87 || v < 0.05 || h < 0.12 { value = 0.075 }
+                var value: Float = 0.92
+                if r < iris { value = mood.lids > 1 && r < iris * 0.78 && r > iris * 0.42 ? 0.55 : 0.04 }
+                if abs(dx * sign + 0.16) < 0.12 && abs(dy - 0.17) < 0.12 { value = 1.25 }
+                if v > 0.90 || v < 0.04 || shut { value = 0.05 }
                 return Vertex(position: p, normal: .zero, reflectance: value)
             }
         }
@@ -348,9 +372,11 @@ private struct BustRaster {
         }
     }
 
-    func draw(_ model: Bust, palette: [Color.Resolved], eyes: AgentProfile.Portrait.Eyes, blink: Float) -> CGImage? {
+    func draw(_ model: Bust, palette: [Color.Resolved], mood: PortraitMood, blink: Float) -> CGImage? {
         var geometry = model
-        geometry.eyes(eyes, blink: blink)
+        let weight: Float = size < 110 ? 1.5 : 1
+        geometry.eyes(mood, blink: blink, weight: weight)
+        geometry.express(mood, weight: weight)
         let light = -0.53 * right + 0.52 * up + 0.67 * toward
         let sheen = simd_normalize(light + toward)
         let scale = Float(size) / (model.person == .bun ? 24.7 : 23.5)

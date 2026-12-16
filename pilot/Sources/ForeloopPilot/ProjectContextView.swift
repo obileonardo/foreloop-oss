@@ -29,39 +29,19 @@ struct ProjectContextView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                SurfaceTitle("Project Context", style: style)
-                Text(project.name).font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(1)
-                Spacer()
-                WorkspaceIconButton(icon: .close, label: "Close Project Context", style: style, size: 27) {
-                    model.workspaceSheet = nil
-                }
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
+        SheetFrame("Project Context", icon: .file, detail: project.name, height: SheetHeight.medium, onClose: { model.closeSheet() }) {
             HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 9) {
-                    instrumentLabel("Handoff files", style: style)
-                    Text("One project-relative path per line, in reading order.")
-                        .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-                    TextEditor(text: $paths)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .scrollContentBackground(.hidden).padding(5)
-                        .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-                        .accessibilityLabel("Ordered handoff files")
-                    Button("Save File List") {
-                        failed = !model.saveProjectContextPaths(pathList, for: project)
-                        status = failed ? "Couldn’t save the file list." : "Saved handoff file list."
-                    }
-                    .disabled(pathList == savedPaths)
+                VStack(alignment: .leading, spacing: Gap.close) {
+                    SectionTitle("Handoff files")
+                    SheetNote("One project-relative path per line, in reading order.")
+                    WorkspaceEditor("Ordered handoff files", text: $paths, code: true)
                 }
-                .padding(16).frame(width: 256)
-                Rectangle().fill(style.border).frame(width: 1)
-                VStack(alignment: .leading, spacing: 12) {
+                .padding(style.gaps.group).frame(width: 280)
+                WorkspaceRule(.frame, vertical: true)
+                VStack(alignment: .leading, spacing: Gap.inside) {
                     WorkspaceSegmentedPicker(label: "Project context detail", selection: $showsCost,
-                                             options: [.init(value: false, title: "Agent instructions"),
-                                                       .init(value: true, title: "Context cost")], style: style)
+                                             options: [.init(value: false, title: InterfaceLanguage.text("Agent instructions")),
+                                                       .init(value: true, title: InterfaceLanguage.text("Context cost"))])
                     if showsCost {
                         ProjectContextCostView(model: model, project: project, paths: pathList, style: style)
                             .id(project.id)
@@ -69,43 +49,33 @@ struct ProjectContextView: View {
                         instructions
                     }
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(style.gaps.group).frame(maxWidth: .infinity, alignment: .leading)
             }
-            rule
-            Text(status.isEmpty ? (showsCost ? "Estimate uses the current file list." : "Codex reads AGENTS.md directly.") : status)
-                .font(style.uiFont(size: 11.5)).foregroundStyle(failed ? style.alert : style.secondary)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, alignment: .leading).frame(height: 40)
+        } foot: {
+            SheetStatus(status.isEmpty ? (showsCost ? "Estimate uses the current file list." : "Codex reads AGENTS.md directly.") : status, alert: failed)
+            WorkspaceButton("Save File List", role: .primary) {
+                failed = !model.saveProjectContextPaths(pathList, for: project)
+                status = failed ? "Couldn’t save the file list." : "Saved handoff file list."
+            }
+            .disabled(pathList == savedPaths)
         }
-        .foregroundStyle(style.ink)
-        .background(style.sidebar)
-        .frame(width: min(740, programSize?.width ?? 740), height: min(400, programSize?.height ?? 400))
         .task { refresh() }
-        .onExitCommand { model.workspaceSheet = nil }
     }
 
     @ViewBuilder private var instructions: some View {
-        Text(plan?.sourceAvailable == true ? "Shared source · AGENTS.md" : "Place a regular AGENTS.md file in the project root.")
-            .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-        WorkspaceSegmentedPicker(label: "Instruction file", selection: $selected,
-                                 options: AgentContextSync.Dialect.allCases.map {
-                                     .init(value: $0, title: $0.filename)
-                                 }, style: style)
-        ScrollView {
+        SheetNote(plan?.sourceAvailable == true ? "Shared source · AGENTS.md" : "Place a regular AGENTS.md file in the project root.")
+        WorkspaceSegmentedPicker(label: "Instruction file", selection: $selected, options: AgentContextSync.Dialect.allCases.map {
+            .init(value: $0, title: $0.filename)
+        })
+        WorkspaceScroll {
             if canCreate {
-                Text(verbatim: selected.contents)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SheetText(text: selected.contents, inset: true)
             } else if plan?.entries.first(where: { $0.dialect == selected })?.status == .present {
-                Text("Existing \(selected.filename) stays in place.")
-                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
+                SheetNote(InterfaceLanguage.format("Existing %@ stays in place.", selected.filename))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(12)
-        .background(style.terminal, in: .rect(cornerRadius: style.controlRadius))
-        Button("Create \(selected.filename)", action: create).disabled(!canCreate || writing)
+        WorkspaceButton(InterfaceLanguage.format("Create %@", selected.filename), action: create).disabled(!canCreate || writing)
     }
 
     private func refresh() {
@@ -125,15 +95,13 @@ struct ProjectContextView: View {
             defer { writing = false }
             do {
                 let created = try await Task.detached { try AgentContextSync.create(dialect, in: folder) }.value
-                status = created ? "Created \(dialect.filename)." : "Existing \(dialect.filename) was preserved."
+                status = InterfaceLanguage.format(created ? "Created %@." : "Existing %@ was preserved.", dialect.filename)
                 failed = false
             } catch {
-                status = "Couldn’t create \(dialect.filename)."
+                status = InterfaceLanguage.format("Couldn’t create %@.", dialect.filename)
                 failed = true
             }
             refresh()
         }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

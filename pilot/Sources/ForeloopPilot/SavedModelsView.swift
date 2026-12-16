@@ -12,13 +12,13 @@ struct SavedModelsView: View {
 
     var body: some View {
         let models = SavedModel.list(profiles, platform: platform, matching: search)
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: Gap.close) {
             HStack {
-                instrumentLabel(provider, style: style)
+                FieldLabel(provider)
                 Spacer()
-                Text(InterfaceLanguage.text("Used by")).foregroundStyle(style.secondary)
+                if !models.isEmpty { FieldLabel("Used by") }
             }
-            TextField(InterfaceLanguage.text("Find a saved model or agent"), text: $search).workspaceField(style)
+            WorkspaceSearchField("Find a saved model or agent", text: $search)
             if models.isEmpty {
                 Text(InterfaceLanguage.text(search.isEmpty
                     ? "Enter a model above and save this agent to add it here." : "No matching models"))
@@ -27,30 +27,30 @@ struct SavedModelsView: View {
                 ForEach(models) { entry in
                     let selected = current.trimmingCharacters(in: .whitespaces) == entry.name
                     Button { choose(entry.name) } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: Gap.inside) {
                             CapsaGlyph(icon: selected ? .done : .bot, style: style.look.icons, size: 14)
                                 .foregroundStyle(selected ? style.collaborationInk : style.collaborationFill)
                                 .frame(width: 22, height: 22)
-                                .background(selected ? style.collaborationFill : style.collaborationFill.opacity(0.08))
+                                .background(selected ? style.collaborationFill : style.collaborationFill.opacity(Light.faint))
                                 .accessibilityHidden(true)
-                            Text(verbatim: entry.name).font(style.uiFont(size: 13.5, weight: .semibold))
+                            Text(verbatim: entry.name).font(style.uiFont(.text, weight: .semibold))
                                 .lineLimit(2).truncationMode(.middle).layoutPriority(1)
-                            Spacer(minLength: 6)
+                            Spacer(minLength: Gap.close)
                             Text(verbatim: entry.agents.joined(separator: ", "))
                                 .foregroundStyle(style.secondary).lineLimit(2)
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected ? style.accent.opacity(0.12) : style.terminal)
+                        .padding(.horizontal, Gap.close).padding(.vertical, Gap.close).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(selected ? style.accent.opacity(Light.soft) : style.terminal)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).surfaceFocusRing(style)
+                    .buttonStyle(WorkspaceBareStyle())
                     .accessibilityLabel(entry.name)
                     .help(entry.name + " · " + entry.agents.joined(separator: ", "))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
-        .font(style.uiFont(size: 12)).padding(12)
+        .font(style.uiFont(.text)).padding(Gap.inside)
         .overlay(Rectangle().strokeBorder(style.border))
     }
 }

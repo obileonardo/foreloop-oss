@@ -23,6 +23,8 @@ final class ForeloopTerminalView: AppTerminalView {
     /// Fired when the person submits a typed or pasted line with unmodified Return, so Severance can
     /// drop prompt blocks into the active MDR bin across every agent Space.
     var onPromptSubmit: (() -> Void)?
+    /// Return without any typing since the last one: an accepted choice, an empty line or a recalled request.
+    var onUntypedReturn: (() -> Void)?
     var onPromptDraft: (() -> Void)?
     private var hasBufferedInput = false {
         didSet { if hasBufferedInput && !oldValue { onPromptDraft?() } }
@@ -103,13 +105,27 @@ final class ForeloopTerminalView: AppTerminalView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // Increase Contrast turns the glow off at once, as it does the screen's other glows.
-        if window != nil, !observesDisplayOptions {
-            observesDisplayOptions = true
-            NSWorkspace.shared.notificationCenter.addObserver(
-                self, selector: #selector(displayOptionsChanged(_:)),
-                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        if window != nil {
+            if !observesDisplayOptions {
+                observesDisplayOptions = true
+                NSWorkspace.shared.notificationCenter.addObserver(
+                    self, selector: #selector(displayOptionsChanged(_:)),
+                    name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            }
+            applyPhosphorGlow()
+        } else {
+            if observesDisplayOptions {
+                observesDisplayOptions = false
+                NSWorkspace.shared.notificationCenter.removeObserver(
+                    self, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            }
+            agentFilter?.detach()
+            agentFilter = nil
         }
-        applyPhosphorGlow()
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     @objc private func displayOptionsChanged(_ notification: Notification) {
@@ -220,7 +236,7 @@ final class ForeloopTerminalView: AppTerminalView {
                 if hasBufferedInput {
                     hasBufferedInput = false
                     onPromptSubmit?()
-                }
+                } else { onUntypedReturn?() }
             } else if modifiers.intersection([.command, .control]).isEmpty,
                       let chars = event.characters,
                       chars.unicodeScalars.contains(where: {

@@ -3,7 +3,7 @@ name: Tests
 
 on:
   pull_request:
-    branches: [main]
+    # Any base: 0.1.5 to 0.1.9 were built on stacked branches that never targeted main, so none were tested here.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "pilot/**"
@@ -12,6 +12,8 @@ on:
       - ".github/workflows/tests.yml"
   push:
     branches: [main]
+    # One run on the exact commit of each release. GitHub does not apply the path filter to tags.
+    tags: ["v*"]
     paths:
       - "pilot/**"
       - "LICENSE"

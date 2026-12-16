@@ -26,89 +26,45 @@ struct ProjectTranscriptsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                SurfaceTitle("Project Transcripts", style: style)
-                Text(project.name).font(style.uiFont(size: 12)).foregroundStyle(style.secondary).lineLimit(1)
-                Spacer(minLength: 0)
-                WorkspaceMenuPicker(label: "Platform", selection: $platform,
-                                    options: model.spaces.filter { $0.id != "shell" }.map {
-                                        .init(value: $0.definition.name, title: $0.definition.name)
-                                    } + [.init(value: "Other CLI", title: "Other CLI")],
-                                    style: style)
-                    .fixedSize().disabled(pending != nil || busy)
-                Button("Import…", action: choose).disabled(pending != nil || busy)
-                WorkspaceIconButton(icon: .close, label: "Close Project Transcripts", style: style, size: 27, action: close)
+        SheetFrame("Project Transcripts", icon: .file, detail: project.name, onClose: close) {
+            WorkspacePicker(label: "Platform", selection: $platform, options: model.spaces.filter { $0.id != "shell" }.map {
+                .init(value: $0.definition.name, title: $0.definition.name)
+            } + [.init(value: "Other CLI", title: InterfaceLanguage.text("Other CLI"))])
+                .fixedSize().disabled(pending != nil || busy)
+            WorkspaceButton("Import…", action: choose).disabled(pending != nil || busy)
+        } side: {
+            SheetList("Search transcripts", query: $search, onSubmit: { selectedID = filtered.first?.id }) {
+                ForEach(filtered) { session in
+                    SheetRow(title: session.title, detail: "\(session.platform) · \(session.imported.formatted(date: .abbreviated, time: .omitted))",
+                             selected: pending == nil && selectedID == session.id) { selectedID = session.id }
+                }
             }
-            .padding(.horizontal, 16).frame(height: 52)
-            rule
-            HStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    TextField("Search transcripts", text: $search).workspaceField(style)
-                        .padding(.horizontal, 10)
-                        .onSubmit { selectedID = filtered.first?.id }
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(filtered) { item in row(item) }
-                        }
-                        .padding(.horizontal, 10)
+            .disabled(pending != nil)
+        } content: {
+            if let item = pending ?? selected {
+                VStack(spacing: 0) {
+                    HStack(spacing: Gap.close) {
+                        Text(verbatim: item.title).font(style.titleFont(.title)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: Gap.close)
+                        WorkspaceTag(text: item.platform)
                     }
+                    .padding(.horizontal, style.gaps.group).frame(height: Height.header)
+                    WorkspaceRule()
+                    SheetText(text: item.text)
                 }
-                .padding(.vertical, 12).frame(width: 242)
-                .disabled(pending != nil)
-                Rectangle().fill(style.border).frame(width: 1)
-                if let item = pending ?? selected {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text(item.title).font(style.uiFont(size: 14, weight: .semibold)).lineLimit(1)
-                            Spacer()
-                            Text(item.platform).font(style.uiFont(size: 11.5)).foregroundStyle(style.secondary)
-                        }
-                        .padding(14)
-                        rule
-                        ScrollView {
-                            Text(verbatim: item.text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                        }
-                        .background(style.terminal)
-                    }
-                } else {
-                    Text(sessions.isEmpty ? "Import a Markdown, text, or JSONL export." : "Select a transcript.")
-                        .font(style.uiFont(size: 12.5)).foregroundStyle(style.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            } else {
+                WorkspaceEmpty(icon: .file, title: "Project Transcripts",
+                               message: sessions.isEmpty ? "Import a Markdown, text, or JSONL export." : "Select a transcript.") { EmptyView() }
             }
-            rule
-            HStack {
-                Text(error ?? (pending == nil ? "\(filtered.count) \(filtered.count == 1 ? "session" : "sessions")" : "Review the transcript before saving."))
-                    .font(style.uiFont(size: 11.5).monospacedDigit()).foregroundStyle(error == nil ? style.secondary : style.alert).lineLimit(2)
-                Spacer()
-                if let pending {
-                    Button("Cancel") { self.pending = nil; error = nil }.disabled(busy)
-                    Button("Save Transcript") { save(pending) }.disabled(busy)
-                }
+        } foot: {
+            SheetStatus(error ?? (pending == nil ? InterfaceLanguage.format(filtered.count == 1 ? "%@ session" : "%@ sessions", filtered.count.formatted())
+                                    : "Review the transcript before saving."), alert: error != nil)
+            if let pending {
+                WorkspaceButton("Cancel") { self.pending = nil; error = nil }.disabled(busy)
+                WorkspaceButton("Save Transcript", role: .primary) { save(pending) }.disabled(busy)
             }
-            .padding(.horizontal, 16).frame(height: 44)
         }
-        .foregroundStyle(style.ink).background(style.sidebar)
-        .frame(width: 780, height: 508)
         .task { await reload() }
-        .onExitCommand(perform: close)
-    }
-
-    private func row(_ session: ProjectTranscripts.Session) -> some View {
-        Button { selectedID = session.id } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(session.title).font(style.uiFont(size: 12, weight: .semibold)).lineLimit(1)
-                Text("\(session.platform) · \(session.imported.formatted(date: .abbreviated, time: .omitted))")
-                    .font(style.uiFont(size: 11)).foregroundStyle(style.secondary).lineLimit(1)
-            }
-            .padding(.vertical, 7).padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
-            .background(selectedID == session.id ? style.accent.opacity(0.16) : .clear, in: .rect(cornerRadius: style.controlRadius))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).surfaceFocusRing(style)
-        .accessibilityAddTraits(selectedID == session.id ? .isSelected : [])
     }
 
     private func choose() {
@@ -169,8 +125,6 @@ struct ProjectTranscriptsView: View {
     }
 
     private func close() {
-        if !busy { model.workspaceSheet = nil }
+        if !busy { model.closeSheet() }
     }
-
-    private var rule: some View { SurfaceRule(style: style) }
 }

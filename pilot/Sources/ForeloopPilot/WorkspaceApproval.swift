@@ -26,7 +26,7 @@ struct WorkspaceApproval: Identifiable {
 
     var allowLabel: String {
         if case .managedRun(let plan) = action, plan.budget.reason != nil { return "Allow One Run" }
-        if case .managedRun = action { return "Run once" }
+        if case .managedRun = action { return "Run Once" }
         if case .managedEdit = action { return "Apply edit" }
         return "Approve"
     }

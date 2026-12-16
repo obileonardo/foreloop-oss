@@ -26,36 +26,34 @@ struct ProjectContextCostView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+        WorkspaceScroll {
+            VStack(alignment: .leading, spacing: Gap.inside) {
                 if let cost {
-                    Text("≈ \(cost.estimatedTokens.formatted()) tokens")
-                        .font(style.uiFont(size: 19, weight: .semibold).monospacedDigit())
-                        .accessibilityIdentifier("context.cost.estimate")
-                    Text("\(cost.fileCount) files · \(cost.byteCount.formatted()) bytes")
-                        .foregroundStyle(style.secondary)
-                    WorkspaceMenuPicker(label: "Compare with", selection: $target,
-                                        options: platforms.map { .init(value: $0.id, title: $0.name) },
-                                        style: style, fillWidth: true)
+                    VStack(alignment: .leading, spacing: Gap.hair) {
+                        Text(verbatim: "≈ " + InterfaceLanguage.format("%@ tokens", cost.estimatedTokens.formatted()))
+                            .font(style.uiFont(.heading, weight: .semibold).monospacedDigit())
+                            .accessibilityIdentifier("context.cost.estimate")
+                        SheetNote(InterfaceLanguage.format("%@ files", cost.fileCount.formatted()) + " · " + InterfaceLanguage.format("%@ bytes", cost.byteCount.formatted()))
+                    }
+                    WorkspacePicker(label: "Compare with", selection: $target, options: platforms.map { .init(value: $0.id, title: $0.name) }, showsLabel: true, fills: true)
                     TimelineView(.periodic(from: .now, by: 30)) { timeline in
                         windowComparison(cost, at: timeline.date)
                     }
-                    Text("Estimated at four UTF-8 bytes per token. Actual counts vary by model and language.")
-                        .foregroundStyle(style.secondary).fixedSize(horizontal: false, vertical: true)
+                    SheetNote("Estimated at four UTF-8 bytes per token. Actual counts vary by model and language.")
                     if !cost.omitted.isEmpty {
-                        Text("Omitted files").fontWeight(.semibold)
-                        ForEach(Array(cost.omitted.enumerated()), id: \.offset) { item in
-                            Text(verbatim: item.element).textSelection(.enabled)
+                        SheetSection("Omitted files") {
+                            ForEach(Array(cost.omitted.enumerated()), id: \.offset) { item in
+                                Text(verbatim: item.element).textSelection(.enabled)
+                            }
                         }
                     }
                 } else if failed {
-                    Text("The project folder could not be read.").foregroundStyle(style.alert)
+                    SheetNote("The project folder could not be read.", alert: true)
                 } else {
-                    ProgressView().controlSize(.small).accessibilityLabel("Measuring context files")
+                    WorkspaceProgress(label: "Measuring context files")
                 }
             }
-            .font(style.uiFont(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, 4)
+            .font(style.uiFont(.text)).frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: paths) {
             cost = nil
@@ -79,17 +77,17 @@ struct ProjectContextCostView: View {
         let reported = reading?.isStale(at: date) == false ? reading?.windowTokens : nil
         let input = comparisonWindows[target] ?? ""
         let manual = Int(input).flatMap { $0 > 0 ? $0 : nil }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Gap.close) {
             if let reported, reported > 0 {
-                Text("Reported window · \(reported.formatted()) tokens")
+                Text(verbatim: InterfaceLanguage.format("Reported window · %@ tokens", reported.formatted()))
             } else {
-                Text("Window size unavailable from this session.").foregroundStyle(style.secondary)
-                TextField("Comparison window in tokens", text: Binding(
+                SheetNote("Window size unavailable from this session.")
+                WorkspaceField("Comparison window in tokens", text: Binding(
                     get: { comparisonWindows[target] ?? "" },
                     set: { comparisonWindows[target] = $0 }
-                )).workspaceField(style).accessibilityLabel("Comparison window in tokens")
+                ))
                 if !input.isEmpty && manual == nil {
-                    Text("Enter a positive whole number.").foregroundStyle(style.alert)
+                    SheetNote("Enter a positive whole number.", alert: true)
                 }
             }
             if let share = cost.share(of: reported ?? manual) {
@@ -97,7 +95,7 @@ struct ProjectContextCostView: View {
                 let display = share > 0 && share < minimum
                     ? "<" + minimum.formatted(.percent.precision(.fractionLength(2)))
                     : share.formatted(.percent.precision(.fractionLength(0...2)))
-                Text("Estimated share · \(display)")
+                Text(verbatim: InterfaceLanguage.format("Estimated share · %@", display))
                     .fontWeight(.semibold).monospacedDigit()
             }
         }

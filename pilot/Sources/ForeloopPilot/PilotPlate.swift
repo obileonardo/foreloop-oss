@@ -1,11 +1,19 @@
 import SwiftUI
 
 /// One straight cut carries through the window, message, menu and action keys.
-struct PilotPlate: Shape {
+struct PilotPlate: InsettableShape {
     var cut: CGFloat = 8
     var shoulder = false
+    var inset: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> PilotPlate {
+        var plate = self
+        plate.inset += amount
+        return plate
+    }
 
     func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: inset, dy: inset)
         let c = min(cut, rect.height * 0.34, rect.width * 0.23)
         let top = shoulder ? c : 0
         var p = Path()
@@ -32,7 +40,7 @@ struct PilotLiveEdge: View {
                 p.addLine(to: CGPoint(x: 0, y: h))
                 p.closeSubpath()
             }
-            .fill(style.focus)
+            .fill(style.signal)
             .offset(x: proxy.size.width - 6, y: (proxy.size.height - h) * 0.46)
         }
         .allowsHitTesting(false).accessibilityHidden(true)
@@ -46,18 +54,18 @@ struct PilotMenuKey: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if style.chrome == .pilotHUD {
-            let ink = selected ? style.accentInk : style.focus
+            let ink = selected ? style.accentInk : style.signal
             content
                 .background {
                     HStack(spacing: 3) {
                         PilotPlate(cut: 5, shoulder: true)
-                            .fill(style.focus.opacity(selected ? 1 : hovered ? 0.28 : 0.13))
+                            .fill(style.signal.opacity(selected ? 1 : hovered ? 0.28 : 0.13))
                             .frame(width: 32)
                         PilotPlate(cut: 9)
-                            .fill(style.focus.opacity(selected ? 1 : hovered ? 0.19 : 0.066))
+                            .fill(style.signal.opacity(selected ? 1 : hovered ? 0.19 : 0.066))
                             .overlay {
                                 PilotPlate(cut: 9)
-                                    .stroke(style.focus.opacity(selected || hovered ? 1 : 0.36), lineWidth: 1)
+                                    .stroke(style.signal.opacity(selected || hovered ? 1 : 0.36), lineWidth: 1)
                             }
                     }
                     .allowsHitTesting(false)
@@ -88,11 +96,11 @@ struct PilotRegisterCard: ViewModifier {
         if style.chrome == .pilotHUD {
             let plate = PilotPlate(cut: 11, shoulder: true)
             content
-                .background(LinearGradient(colors: [style.focus.opacity(selected ? 0.21 : hovered ? 0.13 : 0.075),
+                .background(LinearGradient(colors: [style.signal.opacity(selected ? 0.21 : hovered ? 0.13 : 0.075),
                                                      style.terminal], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .clipShape(plate)
                 .overlay {
-                    plate.stroke(style.focus.opacity(selected || hovered ? 0.94 : 0.5), lineWidth: 1)
+                    plate.stroke(style.signal.opacity(selected || hovered ? 0.94 : 0.5), lineWidth: 1)
                         .allowsHitTesting(false)
                     if selected || hovered { PilotLiveEdge(style: style) }
                 }
@@ -108,7 +116,7 @@ struct PilotSignalBars: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(0..<8) { i in
-                Rectangle().fill(style.focus.opacity(i % 3 == 0 ? 0.52 : 1))
+                Rectangle().fill(style.signal.opacity(i % 3 == 0 ? 0.52 : 1))
                     .frame(width: i == 4 || i == 7 ? 4 : 1)
             }
         }

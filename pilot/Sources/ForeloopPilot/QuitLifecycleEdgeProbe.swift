@@ -15,14 +15,9 @@ extension QuitRecoveryProbe {
             throw EdgeError("The live fixture was missing from the quit question")
         }
         if phase == "system-quit" {
-            // Address only this disposable app. No event goes to loginwindow or to the system.
-            let quit = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
-                                              targetDescriptor: NSAppleEventDescriptor(processIdentifier: getpid()),
-                                              returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
-            quit.setParam(NSAppleEventDescriptor(enumCode: OSType(kAERestart)), forKeyword: AEKeyword(kAEQuitReason))
             try "Sent the test app a quit event carrying the restart reason.".write(
                 to: directory.appendingPathComponent("edge-system-quit.txt"), atomically: true, encoding: .utf8)
-            _ = try quit.sendEvent(options: [.noReply, .neverInteract], timeout: 2)
+            try quitForRestart()
             return
         }
         let report: String
@@ -51,6 +46,15 @@ extension QuitRecoveryProbe {
         try report.write(to: directory.appendingPathComponent("edge-\(phase).txt"), atomically: true, encoding: .utf8)
         NSApp.terminate(nil)
         try await skipSessionSummaries(1)
+    }
+
+    /// Addresses only this disposable app. No event goes to loginwindow or to the system.
+    func quitForRestart() throws {
+        let quit = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                                          targetDescriptor: NSAppleEventDescriptor(processIdentifier: getpid()),
+                                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        quit.setParam(NSAppleEventDescriptor(enumCode: OSType(kAERestart)), forKeyword: AEKeyword(kAEQuitReason))
+        _ = try quit.sendEvent(options: [.noReply, .neverInteract], timeout: 2)
     }
 
     private func edgeWait(_ failure: String, until ready: () -> Bool) async throws {

@@ -51,7 +51,11 @@
     "agents",
     "channels",
     "agent-activity",
-    "local-call"
+    "local-call",
+    "volume-2",
+    "volume-x",
+    "mic",
+    "mic-off"
   ],
   "variants": [
     "line",

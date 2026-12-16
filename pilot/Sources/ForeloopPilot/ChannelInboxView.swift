@@ -12,49 +12,63 @@ struct ChannelInboxView: View {
     @State private var loading = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                WorkspaceMenuPicker(label: "Recipient", selection: $recipient,
-                                    options: members.map { .init(value: Optional($0.id), title: $0.name) }, style: style)
-                    .fixedSize().disabled(members.isEmpty)
-                Spacer()
+        VStack(spacing: 0) {
+            if !members.isEmpty {
+                WorkspacePicker(label: "Recipient", selection: $recipient, options: members.map { .init(value: Optional($0.id), title: $0.name) }, showsLabel: true)
+                    .fixedSize().modifier(PageColumn())
             }
-            .padding(.horizontal, 12).frame(height: 40)
-            SurfaceRule(style: style)
             if let error {
-                Text(verbatim: error).foregroundStyle(style.alert).padding(12)
+                SheetNote(error, alert: true).modifier(PageColumn())
+                Spacer(minLength: 0)
+            } else if loading {
+                WorkspaceProgress(label: "Reading inbox…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if entries.isEmpty {
-                Text(members.isEmpty ? "Add a Channel member to receive assignments." : loading ? "Reading inbox…" : "No unread messages.")
-                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary).padding(12)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(entries) { entry in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(entry.kind == .assignment ? "Assigned task" : "Run result")
-                                        .font(style.uiFont(size: 12, weight: .semibold))
-                                    Spacer()
-                                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                        .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                                }
-                                Text(verbatim: entry.text).font(style.uiFont(size: 12)).textSelection(.enabled)
-                                Button("Mark Read") { acknowledge(entry) }
-                                    .accessibilityHint("Removes this message from the unread inbox")
-                            }
-                            .padding(12)
-                            SurfaceRule(style: style)
-                        }
+                Group {
+                    if members.isEmpty {
+                        WorkspaceEmpty(icon: .agents, title: "No members yet", message: "Add a Channel member to receive assignments.") { EmptyView() }
+                    } else {
+                        WorkspaceEmpty(icon: .done, title: "No unread messages", message: "Tasks and results sent to this agent wait here until it reads them.") { EmptyView() }
                     }
                 }
-            }
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else { messages }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: members.map(\.id), initial: true) { _, ids in
             if !ids.contains(where: { $0 == recipient }) { recipient = ids.first }
         }
         .task(id: recipient) { await readInbox() }
+    }
+
+    private var messages: some View {
+        WorkspaceScroll {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(entries) { entry in
+                    WorkspaceRule(.quiet)
+                    HStack(alignment: .top, spacing: Gap.inside) {
+                        VStack(alignment: .leading, spacing: Gap.tight) {
+                            HStack(spacing: Gap.close) {
+                                Text(verbatim: InterfaceLanguage.text(entry.kind == .assignment ? "Assigned task" : "Run result"))
+                                    .font(style.uiFont(.text, weight: .semibold))
+                                Text(entry.date, format: .dateTime.month().day().hour().minute())
+                                    .font(style.uiFont(.label)).foregroundStyle(style.secondary).monospacedDigit()
+                            }
+                            Text(verbatim: entry.text).font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text))
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: Gap.close)
+                        WorkspaceButton("Mark Read", size: .small) { acknowledge(entry) }
+                            .controls(about: entry.text)
+                            .accessibilityHint(InterfaceLanguage.text("Removes this message from the unread inbox"))
+                    }
+                    .padding(.vertical, Gap.inside)
+                }
+                WorkspaceRule(.quiet)
+            }
+            .frame(maxWidth: style.grid.content)
+            .padding(.horizontal, style.compact ? style.gaps.group : style.gaps.page).padding(.bottom, style.gaps.group)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func readInbox() async {

@@ -5,7 +5,7 @@ extension WorkspaceStyle {
     var spacePairRule: Color {
         switch chrome {
         case .siloRegister: SiloColors(siloTheme).rule
-        case .severanceHousing: ink.opacity(0.67)
+        case .severanceHousing: ink.opacity(Light.strong)
         case .controlPanel, .pilotHUD: bracket
         }
     }
@@ -17,6 +17,7 @@ struct SpacePairHeader: View {
     let style: WorkspaceStyle
     let right: Bool
     @FocusState private var keyFocus: Bool
+    @FocusState private var exitFocus: Bool
 
     static func height(for chrome: WindowChrome) -> CGFloat {
         switch chrome {
@@ -35,50 +36,54 @@ struct SpacePairHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Gap.close) {
                 Button { model.selectSpace(id: space.id) } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Gap.close) {
                         SpaceMark(spaceID: space.id, size: 14, iconStyle: style.look.icons)
                         Text(verbatim: workstation ? space.definition.name : space.definition.name.uppercased())
-                            .font(style.uiFont(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                            .font(style.uiFont(.text, weight: .semibold)).lineLimit(1).truncationMode(.tail)
                     }
-                    .padding(.horizontal, 7).frame(height: 24)
+                    .padding(.horizontal, Gap.close).frame(height: 24)
                     .foregroundStyle(ink)
                     .background(focused && !roadster ? plate : .clear)
                     .overlay {
                         if focused && roadster { brackets }
-                        if keyFocus { Rectangle().strokeBorder(style.focus, lineWidth: 2) }
+                        if keyFocus { Rectangle().strokeBorder(style.focus, lineWidth: LineWeight.strong) }
                     }
                 }
                 .buttonStyle(.plain).focused($keyFocus)
-                .accessibilityLabel("Focus \(space.definition.name) Space")
+                .accessibilityLabel(InterfaceLanguage.format("Focus %@ Space", space.definition.name))
                 .accessibilityAddTraits(focused ? .isSelected : [])
                 if focused {
                     ViewThatFits(in: .horizontal) {
-                        Text("FOCUSED").font(style.monoFont(size: 8.5, weight: .semibold)).tracking(0.5)
+                        Text(InterfaceLanguage.text("Focused").uppercased()).font(style.monoFont(.label, weight: .semibold)).tracking(Tracking.caps)
                             .foregroundStyle(style.secondary).fixedSize()
                         Color.clear.frame(width: 0)
                     }.accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
                 if right {
+                    let exitText = InterfaceLanguage.text("Exit split")
                     Button(action: model.closeSpacePair) {
-                        Text(verbatim: workstation ? "Exit split" : "EXIT SPLIT")
-                            .font(style.uiFont(size: 10.5, weight: .semibold)).fixedSize()
-                            .padding(.horizontal, 6).frame(height: 24)
+                        Text(verbatim: workstation ? exitText : exitText.uppercased())
+                            .font(style.uiFont(.label, weight: .semibold)).fixedSize()
+                            .padding(.horizontal, Gap.close).frame(height: Height.small)
                             .foregroundStyle(style.ink)
-                            .overlay { Rectangle().strokeBorder(style.spacePairRule) }
+                            .overlay {
+                                Rectangle().strokeBorder(exitFocus ? style.focus : style.spacePairRule,
+                                                         lineWidth: exitFocus ? LineWeight.strong : LineWeight.rule)
+                            }
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Exit split")
+                    .buttonStyle(.plain).focused($exitFocus).focusEffectDisabled()
+                    .accessibilityLabel(exitText)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Gap.close)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(workstation ? style.drawingSurface : style.chrome == .siloRegister ? SiloColors(style.siloTheme).panel : .clear)
-            Rectangle().fill(style.spacePairRule).frame(height: 1).accessibilityHidden(true)
+            WorkspaceRule(.frame)
             if style.chrome == .siloRegister {
-                SiloTabHeaders(model: model, space: space)
-                    .environment(\.siloTheme, style.siloTheme)
+                TerminalTabStrip(model: model, space: space)
             }
         }
     }
@@ -93,7 +98,7 @@ struct SpacePairHeader: View {
                     p.addLine(to: CGPoint(x: x, y: g.size.height - 1))
                     p.addLine(to: CGPoint(x: x + inset, y: g.size.height - 1))
                 }
-            }.stroke(style.ink, lineWidth: 1.5)
+            }.stroke(style.ink, lineWidth: LineWeight.frame)
         }.allowsHitTesting(false)
     }
 }

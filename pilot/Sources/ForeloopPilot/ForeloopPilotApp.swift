@@ -17,7 +17,9 @@ final class PilotAppDelegate: NSObject, NSApplicationDelegate {
     var facePresenter: AgentFacePresenter?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        // A background check has no Dock icon and no menu bar, so it cannot become the front app.
+        let background = !BuildVariant.isDaily && ProcessInfo.processInfo.arguments.contains("--probe-background")
+        NSApp.setActivationPolicy(background ? .accessory : .regular)
         InterfaceSounds.shared.play(.welcome)
         // Background probes capture their own window without taking keyboard focus from whoever is at the Mac.
         if BuildVariant.isDaily || !ProcessInfo.processInfo.arguments.contains("--probe-background") {
@@ -44,6 +46,10 @@ struct ForeloopPilotApp: App {
     private let showSetupAtLaunch: Bool
 
     init() {
+        if !BuildVariant.isDaily, !Set(ProcessInfo.processInfo.arguments).isDisjoint(with: ["--probe-ui-audit", "--probe-component-sheet"]) {
+            ProbeDisplay.drawAtTwoX()
+        }
+        if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-background") { ProbeDisplay.stayBehind() }
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.dropFirst().first == "--capture-shell-output" {
             exit(foreloop_capture_shell(CommandLine.argc, CommandLine.unsafeArgv))
@@ -131,10 +137,13 @@ struct ForeloopPilotApp: App {
 
     var body: some Scene {
         Window(BuildVariant.appName, id: "workspace") {
-            WorkspaceView(model: model)
-                .overlay(alignment: .bottom) {
-                    if !BuildVariant.isDaily { CallSharingStrip(call: model.calls.host, style: model.workspaceStyle) }
+            VStack(spacing: 0) {
+                WorkspaceView(model: model)
+                if !BuildVariant.isDaily {
+                    CallStrip(model: model, call: model.calls.host, guest: false)
+                    CallStrip(model: model, call: model.calls.guest, guest: true)
                 }
+            }
                 .overlay(alignment: .topTrailing) {
                     if model.workspaceSheet == nil && model.confirmation == nil {
                         UpdateNotice(updates: updates, style: model.workspaceStyle)
@@ -246,7 +255,7 @@ struct ForeloopPilotApp: App {
                 Toggle(InterfaceLanguage.text("Sessions Sidebar"), isOn: $sessionsVisible)
                 Divider()
                 Button(InterfaceLanguage.text("New Tab"), action: model.newTab)
-                Button(InterfaceLanguage.text("Remote Hosts…")) { openWindow(id: "remote-hosts") }
+                Button(InterfaceLanguage.text("Remote Hosts") + "…", action: model.showRemoteHosts)
                 .disabled(!model.canChangeSpacePair)
                 Button(InterfaceLanguage.text("Previous Tab")) { model.stepTab(forward: false) }.disabled(!model.canStepTab)
                 Button(InterfaceLanguage.text("Next Tab")) { model.stepTab(forward: true) }.disabled(!model.canStepTab)
@@ -278,20 +287,16 @@ struct ForeloopPilotApp: App {
                 Divider()
                 Button(InterfaceLanguage.text("Search Workspace") + "…", action: model.openWorkspaceSearch)
                 Button(InterfaceLanguage.text("Agents") + "…", action: model.showAgents)
-                Button(InterfaceLanguage.text("Project Channels") + "…") { model.showWorkspacePage(.channels) }
-                Button(InterfaceLanguage.text("Project Work") + "…") { model.showWorkspacePage(.projectWork) }
-                Button(InterfaceLanguage.text("Agent Activity") + "…") { model.showWorkspacePage(.agentActivity) }
+                Button(InterfaceLanguage.text("Channels") + "…") { model.showWorkspacePage(.channels) }
+                Button(InterfaceLanguage.text("Work") + "…") { model.showWorkspacePage(.projectWork) }
+                Button(InterfaceLanguage.text("Activity") + "…") { model.showWorkspacePage(.agentActivity) }
                 Divider()
-                WorkspaceToolGroups(model: model, inWindow: false)
+                WorkspaceToolGroups(model: model)
             }
             CommandGroup(before: .help) {
                 Button(InterfaceLanguage.text("Foreloop Diagnostics") + "…", action: model.showDiagnostics)
             }
         }
-        Window(Text(InterfaceLanguage.text("Remote Hosts")), id: "remote-hosts") {
-            RemoteHostsView(model: model)
-        }
-        .windowResizability(.contentSize)
         Settings {
             ForeloopSettings(model: model)
         }
@@ -522,7 +527,7 @@ struct ForeloopPilotApp: App {
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         let fraction = Double(clock() - cpu) / Double(CLOCKS_PER_SEC) / elapsed
-        let report = String(format: "Four idle shells, %.1f s. Peak RSS %.1f MiB. Mean process CPU %.2f%% of one core. Foreground %d of 90 samples.\n",
+        let report = String(format: "Four idle shells, %.1f s. Peak memory footprint %.1f MiB. Mean process CPU %.2f%% of one core. Foreground %d of 90 samples.\n",
                             elapsed, peak, 100 * fraction, foreground)
         try report.write(to: directory.appendingPathComponent("sustained.txt"), atomically: true, encoding: .utf8)
         guard foreground == 90, peak > 0, peak < 300 else {
@@ -549,21 +554,20 @@ struct ForeloopPilotApp: App {
             }
             if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-remote-hosts") {
                 guard let menu = NSApp.mainMenu?.item(withTitle: InterfaceLanguage.text("Terminal"))?.submenu,
-                      let item = menu.item(withTitle: InterfaceLanguage.text("Remote Hosts…")), item.isEnabled else {
+                      let window = model.activeSpace.terminalState?.attachedPlatformView?.window,
+                      let item = menu.item(withTitle: InterfaceLanguage.text("Remote Hosts") + "…"), item.isEnabled else {
                     throw CocoaError(.fileReadUnknown)
                 }
                 let count = model.activeSpace.tabs.count
                 menu.performActionForItem(at: menu.index(of: item))
                 try await Task.sleep(for: .milliseconds(600))
-                guard let panel = NSApp.windows.first(where: { $0.title == InterfaceLanguage.text("Remote Hosts") && $0.isVisible }) else {
-                    throw CocoaError(.fileReadUnknown)
-                }
+                guard model.workspaceSheet == .remoteHosts else { throw CocoaError(.fileReadUnknown) }
                 for preset in [LookPreset.midnightGlass, .paperStudio] {
                     model.selectLook(preset)
                     try await Task.sleep(for: .milliseconds(320))
-                    try capture(panel, in: directory, as: "ssh-\(preset.rawValue)")
+                    try capture(window, in: directory, as: "ssh-\(preset.rawValue)")
                 }
-                panel.close()
+                model.closeSheet()
                 guard model.activeSpace.tabs.count == count else { throw CocoaError(.userCancelled) }
                 finishProbe()
                 return
@@ -945,10 +949,31 @@ struct ForeloopPilotApp: App {
                 finishProbe()
                 return
             }
+            if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-keeping-work") {
+                try await WorkspacePagesProbe(model: model, window: window, directory: directory).checkKeepingWork {
+                    try capture(window, in: directory, as: $0)
+                }
+                finishProbe()
+                return
+            }
             if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-design-controls") {
                 try await WorkspacePagesProbe(model: model, window: window, directory: directory).captureControls {
                     try capture(window, in: directory, as: $0)
                 }
+                finishProbe()
+                return
+            }
+            if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-component-sheet") {
+                try await ComponentSheetProbe.run { try capture($0, in: directory, as: $1) }
+                finishProbe()
+                return
+            }
+            if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-ui-audit") {
+                try await UIAuditProbe(model: model, window: window, directory: directory).run {
+                    try capture(window, in: directory, as: $0)
+                }
+                try InterfaceLanguage.untranslated.withLock { $0.sorted().joined(separator: "\n") }
+                    .write(to: directory.appendingPathComponent("untranslated.txt"), atomically: true, encoding: .utf8)
                 finishProbe()
                 return
             }
@@ -985,9 +1010,9 @@ struct ForeloopPilotApp: App {
                 try capture(window, in: directory, as: "workstation-channels")
                 model.workspaceSheet = nil
                 try await Task.sleep(for: .milliseconds(400))
-                try await controls.press("workspace.call")
-                guard let callWindow = model.calls.hostWindow else { throw TerminalInteractionProbe.Failure("Call rail") }
-                callWindow.close()
+                model.calls.show(model)
+                guard model.openWindows.contains(.call) else { throw TerminalInteractionProbe.Failure("Call rail") }
+                model.closeFloatingWindow(.call)
                 finishProbe()
                 return
             }
@@ -1060,7 +1085,7 @@ struct ForeloopPilotApp: App {
             let report = """
             Foreloop workspace probe
             Round-trip Space selection (synchronous): \(switchDuration)
-            App RSS with a started Shell: \(model.memoryMegabytes) MB
+            App memory footprint with a started Shell: \(model.memoryMegabytes) MB
             Shell process and surface retained after Looks edits and a Space round-trip.
             Terminal engine loaded the configured backgrounds in both Looks.
             Looks JSON round-trip verified.

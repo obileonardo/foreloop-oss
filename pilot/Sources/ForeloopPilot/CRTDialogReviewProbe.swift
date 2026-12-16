@@ -58,7 +58,7 @@ struct CRTDialogReviewProbe {
         var report = [String]()
         let style = model.workspaceStyle
         for (name, glow, contrast, transparency, motion) in states {
-            let dialog = WorkspaceModal(style: style, severanceChrome: .init(path: "FORELOOP // CONFIRM", icon: .shield)) {
+            let dialog = WorkspaceModal(style: style, severanceChrome: .init(title: "Confirm", icon: .shield)) {
                 ConfirmationSheet(title: "Remove Codex from the bar?", message: "Its running session will end. Codex stays installed, and you can add it back from Explore Agents.",
                                   confirmTitle: "Remove", style: style, onConfirm: {}, onCancel: {})
             }

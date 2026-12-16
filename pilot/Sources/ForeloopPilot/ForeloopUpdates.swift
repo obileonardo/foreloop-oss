@@ -93,7 +93,7 @@ final class ForeloopUpdates: ObservableObject {
             defer { working = false }
             do {
                 try await Task.detached(priority: .utility) { [service] in try service.install(update) }.value
-                status = .message("Foreloop \(update.version) installed", "Your sessions are still running. Finish your work, then quit and reopen Foreloop to use the update.")
+                status = .message(InterfaceLanguage.format("Foreloop %@ installed", update.version), "Your sessions are still running. Finish your work, then quit and reopen Foreloop to use the update.")
             } catch { report(error) }
         }
     }
@@ -137,41 +137,37 @@ struct UpdateNotice: View {
 
     var body: some View {
         if let status = updates.status {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Gap.inside) {
                 switch status {
                 case .checking:
-                    progress("Checking for updates…")
+                    WorkspaceProgress(label: "Checking for updates…")
                 case .installing:
-                    progress("Downloading and verifying Foreloop…")
+                    WorkspaceProgress(label: "Downloading and verifying Foreloop…")
                 case .offer(let update):
-                    title("Foreloop \(update.version) is available")
-                    Text("Your sessions will stay open. The update takes effect the next time you open Foreloop.")
-                    HStack {
-                        Button("Remind Me Tomorrow", action: updates.dismiss).quietButton(style)
-                        Spacer()
-                        Button("Install Update", action: updates.install)
+                    SectionTitle(InterfaceLanguage.format("Foreloop %@ is available", update.version))
+                    words("Your sessions will stay open. The update takes effect the next time you open Foreloop.")
+                    HStack(spacing: Gap.close) {
+                        Spacer(minLength: 0)
+                        WorkspaceButton("Remind Me Tomorrow", action: updates.dismiss)
+                        WorkspaceButton("Install Update", role: .primary, action: updates.install)
                     }
                 case .message(let heading, let detail):
-                    title(heading)
-                    Text(detail).textSelection(.enabled)
-                    HStack { Spacer(); Button("Close", action: updates.dismiss) }
+                    SectionTitle(heading)
+                    words(detail)
+                    HStack { Spacer(minLength: 0); WorkspaceButton("Close", action: updates.dismiss) }
                 }
             }
-            .font(style.uiFont(size: 12)).foregroundStyle(style.ink)
+            .foregroundStyle(style.ink)
+            .padding(style.gaps.group).frame(width: 384, alignment: .leading)
+            .background { CardFace(list: true) }
             .surfaceChrome(style)
-            .padding(16).frame(width: 382, alignment: .leading)
-            .background(style.sidebar, in: .rect(cornerRadius: style.controlRadius))
-            .overlay { RoundedRectangle(cornerRadius: style.controlRadius).stroke(style.border) }
-            .padding(.top, 64).padding(.trailing, 24)
+            .padding(.top, 64).padding(.trailing, style.gaps.section)
             .accessibilityElement(children: .contain)
         }
     }
 
-    private func title(_ text: String) -> some View {
-        Text(text).font(style.uiFont(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
-    }
-
-    private func progress(_ text: String) -> some View {
-        HStack(spacing: 10) { ProgressView().controlSize(.small); title(text) }
+    private func words(_ text: String) -> some View {
+        Text(verbatim: InterfaceLanguage.text(text)).font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text))
+            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 }

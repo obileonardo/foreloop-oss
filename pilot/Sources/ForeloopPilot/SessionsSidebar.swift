@@ -13,53 +13,42 @@ struct SessionsSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                if style.layout == .silo {
-                    HStack(spacing: 7) {
-                        CapsaGlyph(icon: .sidebar, style: style.look.icons, size: 16)
-                        Text(InterfaceLanguage.text("Sessions").uppercased())
-                            .font(SiloType.display(13, .bold)).tracking(1.2)
-                            .lineLimit(1).minimumScaleFactor(0.85).accessibilityAddTraits(.isHeader)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .background { SiloHeaderBandFill(theme: style.siloTheme) }
-                } else {
-                    SurfaceTitle(InterfaceLanguage.text("Sessions"), style: style, size: 15, icon: .sidebar)
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                    Spacer(minLength: 0)
-                }
-                WorkspaceIconButton(icon: .close, label: InterfaceLanguage.text("Hide Sessions"), style: style, size: 25, action: close)
+            // Level with the tab strip beside it, so one line runs across both.
+            HStack(spacing: Gap.close) {
+                Text(verbatim: InterfaceLanguage.text("Sessions")).font(style.titleFont(.title)).textCase(style.capitalKeys ? .uppercase : nil)
+                    .lineLimit(1).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                WorkspaceIconButton(icon: .close, label: "Hide Sessions", size: .small, action: close)
             }
-            .padding(.horizontal, 12).frame(height: 43)
-            SurfaceRule(style: style)
+            .padding(.leading, Gap.inside).padding(.trailing, Gap.close).frame(height: Height.row)
+            .overlay(alignment: .bottom) { WorkspaceRule(.quiet) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: style.gaps.group) {
                     ForEach(model.spaces) { space in
                         SessionGroup(space: space, model: model, style: style) {
                             if overlaysTerminal { close() }
                         }
                     }
                 }
-                .padding(.vertical, 12).padding(.horizontal, 9)
+                .padding(.vertical, Gap.inside)
             }
-            SurfaceRule(style: style)
-            Text(InterfaceLanguage.text("Right-click a tab or pane to rename it."))
-                .font(style.uiFont(size: 11)).foregroundStyle(style.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            WorkspaceRule(.quiet)
+            Text(InterfaceLanguage.text("Double-click a name to change it."))
+                .font(style.uiFont(.label)).foregroundStyle(style.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(Gap.inside)
         }
         .frame(width: width)
         .background {
-            if style.onCRT { CRTGlass(strength: 0).opacity(overlaysTerminal ? 1 : 0.48) }
+            if style.onCRT { CRTGlass(strength: 0).opacity(overlaysTerminal ? 1 : Light.half) }
             else { style.sidebar }
         }
         .overlay {
             if style.layout == .workstation { DrawingFrame(style: style) }
-            if style.layout == .silo { SiloCornerTicks(color: style.ink, length: 9).padding(1) }
+            if style.layout == .silo { SiloCornerTicks(color: style.ink, length: 9).padding(LineWeight.rule) }
         }
         .accessibilityIdentifier("sessions.drawer")
         .overlay(alignment: .trailing) {
-            Rectangle().fill(style.rim).frame(width: 1).padding(.leading, 8)
+            WorkspaceRule(.frame, vertical: true).padding(.leading, Gap.close)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { drag in
@@ -85,80 +74,64 @@ private struct SessionGroup: View {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
     let selectedSession: () -> Void
-    @State private var editing = false
-    @State private var targetTab: UUID?
-    @State private var targetPane: UUID?
-    @State private var name = ""
+    @State private var renaming: UUID?
 
     var body: some View {
         if !space.tabs.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    SpaceMark(spaceID: space.id, size: 15, iconStyle: style.look.icons)
-                    Text(space.definition.name).font(style.uiFont(size: 12, weight: .semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: Gap.hair) {
+                HStack(spacing: Gap.close) {
+                    SpaceMark(spaceID: space.id, size: style.glyphs.control, iconStyle: style.look.icons)
+                    Text(space.definition.name).font(style.uiFont(.label, weight: .semibold)).lineLimit(1)
                 }
-                    .foregroundStyle(style.secondary).padding(.horizontal, 6).padding(.bottom, 3)
+                    .foregroundStyle(style.secondary).padding(.horizontal, Gap.inside).padding(.bottom, Gap.tight)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
-                    let folder = space.folderLabel(for: tab.selectedPaneID, among: space.tabs.map(\.selectedPaneID))
-                    row(tab.name ?? "\(index + 1)  \(folder)", tab: tab, pane: nil)
-                    ForEach(Array(tab.layout.paneIDs.enumerated()), id: \.element) { number, id in
+                    row(space.title(of: tab), position: index + 1, tab: tab, pane: nil)
+                    // A tab with one pane is that pane: it is listed once.
+                    ForEach(Array((tab.layout.paneIDs.count > 1 ? tab.layout.paneIDs : []).enumerated()), id: \.element) { number, id in
                         row(tab.paneNames?[id] ?? InterfaceLanguage.format("Pane %@", String(number + 1)), tab: tab, pane: id)
                     }
                 }
             }
-            .alert(targetPane == nil ? InterfaceLanguage.text("Rename Tab") : InterfaceLanguage.text("Rename Pane"), isPresented: $editing) {
-                TextField(InterfaceLanguage.text("Name"), text: $name)
-                Button(InterfaceLanguage.text("Cancel"), role: .cancel) {}
-                Button(InterfaceLanguage.text("Save")) {
-                    if let targetTab { space.renameSession(name, tab: targetTab, pane: targetPane) }
-                }.disabled(!TerminalTab.validName(name))
-            } message: {
-                Text(InterfaceLanguage.text("Use up to 64 characters. Clear the name to restore the default. Names are saved with your local layout."))
-            }
-            .onChange(of: editing) { _, isEditing in
-                if !isEditing { model.restoreAfterSheet() }
-            }
         }
     }
 
-    private func row(_ title: String, tab: TerminalTab, pane: UUID?) -> some View {
-        let selected = model.activeSpaceID == space.id && space.activeTabID == tab.id && tab.selectedPaneID == pane
-        let rename = pane == nil ? InterfaceLanguage.text("Rename Tab…") : InterfaceLanguage.text("Rename Pane…")
-        let action = {
-            targetTab = tab.id
-            targetPane = pane
-            name = pane.map { tab.paneNames?[$0] ?? "" } ?? tab.name ?? ""
-            editing = true
-        }
-        return Button {
-            if model.showSpaceOverview { model.closeSpaceOverview() }
-            guard model.canChangeSpacePair else { return }
-            if model.activeSpaceID != space.id { model.selectSpace(id: space.id) }
-            model.selectPreviewPane(pane ?? tab.selectedPaneID, tab: tab.id, in: space)
-            selectedSession()
-        } label: {
-            HStack(spacing: 7) {
-                CapsaGlyph(icon: pane == nil ? .folder : .terminal, style: style.look.icons, size: 13)
-                Text(verbatim: title).font(style.uiFont(size: 12, weight: pane == nil ? .semibold : .regular))
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 2)
+    @ViewBuilder private func row(_ title: String, position: Int? = nil, tab: TerminalTab, pane: UUID?) -> some View {
+        let selected = model.activeSpaceID == space.id && space.activeTabID == tab.id && (pane == nil || tab.selectedPaneID == pane)
+        let rename = InterfaceLanguage.text(pane == nil ? "Rename Tab…" : "Rename Pane…")
+        if renaming == (pane ?? tab.id) {
+            SessionNameField(name: pane.map { tab.paneNames?[$0] ?? "" } ?? tab.name ?? "") { name in
+                if let name { space.renameSession(name, tab: tab.id, pane: pane) }
+                renaming = nil
+                model.restoreAfterSheet()
             }
-            .padding(.horizontal, 8).frame(height: 28)
-            .foregroundStyle(selected ? style.ink : pane == nil ? style.ink : style.secondary)
-            .background(selected ? style.elevated : .clear, in: .rect(cornerRadius: style.controlRadius))
-            .overlay(alignment: .leading) {
-                if selected { Rectangle().fill(style.focus).frame(width: 2) }
+            .frame(minHeight: Height.row)
+            .padding(.leading, pane == nil ? 0 : style.gaps.group)
+        } else {
+            Button {
+                if model.showSpaceOverview { model.closeSpaceOverview() }
+                guard model.canChangeSpacePair else { return }
+                if model.activeSpaceID != space.id { model.selectSpace(id: space.id) }
+                model.selectPreviewPane(pane ?? tab.selectedPaneID, tab: tab.id, in: space)
+                selectedSession()
+            } label: {
+                HStack(spacing: Gap.close) {
+                    if let position {
+                        Text(verbatim: "\(position)").font(style.monoFont(.label)).foregroundStyle(style.secondary)
+                    } else {
+                        CapsaGlyph(icon: .terminal, size: style.glyphs.inline).foregroundStyle(style.secondary)
+                    }
+                    Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                }
             }
-            .contentShape(Rectangle())
+            .buttonStyle(WorkspaceRowStyle(selected: selected && pane == nil || selected && tab.layout.paneIDs.count > 1))
+            .accessibilityIdentifier("sessions.row." + (pane ?? tab.id).uuidString)
+            .simultaneousGesture(TapGesture(count: 2).onEnded { renaming = pane ?? tab.id })
+            .contextMenu { Button(rename) { renaming = pane ?? tab.id } }
+            .accessibilityLabel(InterfaceLanguage.format(pane == nil ? "Tab %@" : "Pane %@", title))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction(named: Text(rename)) { renaming = pane ?? tab.id }
+            .padding(.leading, pane == nil ? 0 : style.gaps.group)
         }
-        .buttonStyle(.plain)
-        .surfaceFocusRing(style)
-        .accessibilityIdentifier("sessions.row." + (pane ?? tab.id).uuidString)
-        .contextMenu { Button(rename, action: action) }
-        .accessibilityLabel(InterfaceLanguage.format(pane == nil ? "Tab %@" : "Pane %@", title))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction(named: Text(rename), action)
-        .padding(.leading, pane == nil ? 0 : 15)
     }
 }

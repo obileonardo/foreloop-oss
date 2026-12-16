@@ -3,10 +3,8 @@ import SwiftUI
 
 /// Metadata describing a Severance modal's Retro-OS Dossier title bar (`sev-panels-retro-os-dossier`).
 struct SeveranceModalChrome {
-    var path: String = "FORELOOP // TERMINAL"
-    var code: String = "A-02"
+    var title: String = "Terminal"
     var icon: WorkspaceIcon = .terminal
-    var iconStyle: WorkspaceLook.IconStyle = .duotone
     var closeLabel: String = "Close"
     var onClose: (() -> Void)? = nil
 }
@@ -26,16 +24,15 @@ extension EnvironmentValues {
 /// (`FORELOOP // APPROVALS`, `Settings`, `Looks`), with a brushed steel-teal title bar, miniature square emblem,
 /// dossier path, telemetry code and larger interactive square controls (`[]` expand and `x` close/cancel).
 struct SeveranceModalFrame: ViewModifier {
-    static let titleBarHeight: CGFloat = 40
+    static let titleBarHeight = Height.bar
 
     var chrome = SeveranceModalChrome()
     @State private var isExpanded = false
-    @Environment(\.severanceProgramStrength) private var strength
+    @Environment(\.workspaceStyle) private var style
     @Environment(\.severanceProgramSize) private var programSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let glows = strength > 0
         let clipShape = CRTCurvedBox(bow: -1.1, cornerRadius: 2)
         let innerProgramSize = programSize.map {
             CGSize(
@@ -47,6 +44,7 @@ struct SeveranceModalFrame: ViewModifier {
         content
             .environment(\.severanceModalExpanded, isExpanded)
             .environment(\.severanceProgramSize, innerProgramSize)
+            .environment(\.windowIsNamed, true)
             .padding(.top, Self.titleBarHeight)
             .overlay(alignment: .top) {
                 titleBar
@@ -56,202 +54,25 @@ struct SeveranceModalFrame: ViewModifier {
             .overlay {
                 ZStack {
                     clipShape
-                        .stroke(Color(hex: "#010810").opacity(0.92), lineWidth: 2.6)
+                        .stroke(Color(hex: "#010810").opacity(Light.full), lineWidth: LineWeight.heavy)
                     clipShape
-                        .stroke(SeveranceDossierPalette.frameActive, lineWidth: 1.25)
+                        .stroke(SeveranceDossierPalette.frameActive, lineWidth: LineWeight.rule)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .shadow(color: Color(hex: "#00060D").opacity(0.84), radius: 24, x: 0, y: 12)
-            .shadow(color: glows ? SeveranceDossierPalette.halo.opacity(0.28 * strength) : .clear, radius: 10, x: 0, y: 0)
+            .background { clipShape.fill(SeveranceDossierPalette.body).castShadow(.window, style).accessibilityHidden(true) }
     }
 
     private var titleBar: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Rectangle()
-                    .fill(SeveranceDossierPalette.controlFill)
-                    .frame(width: 22, height: 22)
-                    .overlay(Rectangle().strokeBorder(SeveranceDossierPalette.titleBarEdge, lineWidth: 1))
-                CapsaGlyph(icon: chrome.icon, style: chrome.iconStyle, size: 14)
-                    .foregroundStyle(SeveranceDossierPalette.ink)
-            }
-            .accessibilityHidden(true)
-
-            Text(chrome.path)
-                .font(SeveranceFace.font(13.5))
-                .tracking(1.05)
-                .foregroundStyle(SeveranceDossierPalette.ink)
-                .lineLimit(1)
-                .accessibilityHidden(true)
-
-            Spacer(minLength: 10)
-
-            Text(chrome.code)
-                .font(SeveranceFace.font(11.5))
-                .tracking(0.85)
-                .foregroundStyle(SeveranceDossierPalette.secondary.opacity(0.92))
-                .lineLimit(1)
-                .padding(.trailing, 2)
-                .accessibilityHidden(true)
-
-            HStack(spacing: 6) {
-                RetroOSWindowButton(
-                    symbol: .expand(isExpanded),
-                    isFront: true,
-                    label: isExpanded ? "Restore dialog size" : "Expand dialog",
-                    help: isExpanded ? "Restore default size" : "Expand dialog"
-                ) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                        isExpanded.toggle()
-                    }
-                }
-                if let onClose = chrome.onClose {
-                    RetroOSWindowButton(
-                        symbol: .close,
-                        isFront: true,
-                        label: chrome.closeLabel,
-                        help: "\(chrome.closeLabel) (Escape)",
-                        action: onClose
-                    )
-                }
+        WindowBar(title: InterfaceLanguage.text(chrome.title), icon: chrome.icon, closeLabel: InterfaceLanguage.text(chrome.closeLabel),
+                  onClose: chrome.onClose) {
+            RetroOSWindowButton(symbol: .expand(isExpanded), isFront: true,
+                                label: isExpanded ? "Restore dialog size" : "Expand dialog",
+                                help: isExpanded ? "Restore default size" : "Expand dialog") {
+                withAnimation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.state)) { isExpanded.toggle() }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: Self.titleBarHeight)
-        .background {
-            ZStack(alignment: .top) {
-                SeveranceDossierPalette.titleBarActive
-                Rectangle()
-                    .fill(SeveranceDossierPalette.ink.opacity(0.22))
-                    .frame(height: 1)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(SeveranceDossierPalette.titleBarEdge)
-                .frame(height: 1)
-        }
-    }
-}
-
-/// A confirmation on the CRT, framed in Severance's Retro-OS Dossier window chrome with the question in bright
-/// capitals, a clear explanation, and the lit bar running into the solid cyan answer keys (the default key lightest).
-/// Escape and the top-right close control cancel; Return presses the default key.
-struct SeveranceConfirmation: View {
-    let sheet: ConfirmationSheet
-    @Environment(\.severanceProgramSize) private var programSize
-    @Environment(\.severanceModalExpanded) private var expanded
-
-    var body: some View {
-        let ink = Color(hex: SeverancePalette.ink)
-        let bright = Color(hex: SeverancePalette.focus)
-        let availableWidth = programSize?.width ?? 900
-        let targetWidth: CGFloat = expanded
-            ? min(1020, max(540, availableWidth * 0.88))
-            : min(760, max(440, availableWidth * 0.68))
-
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 11) {
-                CapsaGlyph(icon: sheet.returnCancels ? .approval : .shield, style: sheet.style.look.icons,
-                           size: 24, layout: .severance, framed: false)
-                    .foregroundStyle(ink)
-                Text(sheet.title.uppercased())
-                    .font(SeveranceFace.font(20))
-                    .tracking(0.9)
-                    .foregroundStyle(bright)
-                    .accessibilityLabel(sheet.title)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.bottom, 16)
-            Text(sheet.message)
-                .font(SeveranceFace.font(16))
-                .lineSpacing(6)
-                .foregroundStyle(ink)
-                .fixedSize(horizontal: false, vertical: true)
-            if let field = sheet.field {
-                TextField(field.prompt, text: field.text)
-                    .workspaceField(sheet.style)
-                    .onSubmit(sheet.onConfirm)
-                    .padding(.top, 20)
-            }
-            if let rememberPaste = sheet.rememberPaste {
-                RememberPasteToggle(isOn: rememberPaste, style: sheet.style)
-                    .padding(.top, 18)
-            }
-            HStack(spacing: 10) {
-                // The show's long lit bar feeding directly into the solid cyan answer keys.
-                Rectangle()
-                    .fill(Color(hex: SeverancePalette.dialogBar))
-                    .frame(height: 20)
-                    .frame(minWidth: 56)
-                    .accessibilityHidden(true)
-                SeveranceDialogKey(title: sheet.confirmTitle, isDefault: !sheet.returnCancels, action: sheet.onConfirm)
-                    .keyboardShortcut(sheet.returnCancels ? nil : .defaultAction)
-                SeveranceDialogKey(title: sheet.cancelTitle, isDefault: sheet.returnCancels, action: sheet.onCancel)
-                    .keyboardShortcut(sheet.returnCancels ? .defaultAction : .cancelAction)
-            }
-            .padding(.top, 30)
-            .background {
-                // Escape cancels wherever focus is, even while Return belongs to Cancel. Not seen, not read, not in
-                // the Tab order.
-                if sheet.returnCancels {
-                    Button(sheet.cancelTitle, action: sheet.onCancel)
-                        .keyboardShortcut(.cancelAction)
-                        .opacity(0)
-                        .frame(width: 0, height: 0)
-                        .focusable(false)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-        .padding(EdgeInsets(top: 26, leading: 28, bottom: 26, trailing: 28))
-        .frame(width: min(targetWidth, max(320, availableWidth - 8)), alignment: .leading)
-        .onExitCommand(perform: sheet.onCancel)
-    }
-}
-
-/// One of the dialog's answer keys: a filled block with dark capitals, the default one lightest, inverted while pressed.
-struct SeveranceDialogKey: View {
-    let title: String
-    let isDefault: Bool
-    let action: () -> Void
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            Text(title.uppercased())
-        }
-        .buttonStyle(SeveranceKeyPress(isDefault: isDefault))
-        .focused($focused)
-        .overlay {
-            Rectangle()
-                .strokeBorder(focused ? Color(hex: SeverancePalette.focus) : .clear, lineWidth: 1.5)
-                .padding(-3)
-                .allowsHitTesting(false)
-        }
-        .accessibilityLabel(title)
-    }
-}
-
-private struct SeveranceKeyPress: ButtonStyle {
-    let isDefault: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        let fill = Color(hex: isDefault ? SeverancePalette.focus : SeverancePalette.dialogBar)
-        let dark = Color(hex: SeverancePalette.dialog)
-        configuration.label
-            .font(SeveranceFace.font(14.5))
-            .tracking(0.75)
-            .lineLimit(1)
-            .foregroundStyle(configuration.isPressed ? fill : dark)
-            .padding(.horizontal, 18)
-            .frame(minWidth: 104)
-            .frame(height: 32)
-            .background(configuration.isPressed ? dark : fill)
-            .overlay(Rectangle().strokeBorder(fill, lineWidth: 1.25))
-            .contentShape(Rectangle())
     }
 }
 
@@ -268,7 +89,7 @@ struct SeveranceLid: View {
         let blades = SeveranceLidFlaps(open: open, riser: riser)
         ZStack {
             if glow > 0 {
-                blades.stroke(Color(hex: SeverancePalette.halo).opacity(0.65 * glow), lineWidth: 3.2)
+                blades.stroke(Color(hex: SeverancePalette.halo).opacity(0.65 * glow), lineWidth: LineWeight.heavy)
                     .blur(radius: 2.2)
             }
             blades.stroke(ink, style: StrokeStyle(lineWidth: SeveranceLidBlade.stroke, lineCap: .butt,

@@ -83,8 +83,7 @@ extension TerminalInteractionProbe {
         try await wait(for: "Fixture agent did not draw its output") { screen(agent.state).contains("Summary fixture agent ready.") }
         try await checkCardDelivery(card, sourcePane: pane, agent: codex, original: agent, project: project, capture: capture)
         model.closeActivePane()
-        guard let close = model.confirmation else { throw Failure("Close confirmation missing") }
-        model.answerConfirmation(close.id, allow: true)
+        try require(model.confirmation == nil, "Closing an agent asked twice")
         try await wait(for: "Summary offer did not open") { model.workspaceSheet == .sessionSummary }
         guard let offer = model.sessionSummaries.current, offer.excerpt.contains("Summary fixture agent ready.") else {
             throw Failure("The summary did not include the closing agent's own output")
@@ -133,13 +132,9 @@ extension TerminalInteractionProbe {
         try await wait(for: "Second fixture agent did not draw its prompt") { screen(secondAgent.state).contains("Summary fixture agent ready.") }
         if planTrial { codex.updateResolution(CLIResolution(binaryPath: observer.path)) }
         model.closeActivePane()
-        guard let anotherClose = model.confirmation else { throw Failure("Missing second close action") }
-        model.answerConfirmation(anotherClose.id, allow: true)
         try await controls.press("Keep Session")
         try require(codex.panes.contains { $0.id == secondAgent.id }, "Keep Session ended the current agent")
         model.closeActivePane()
-        guard let lastClose = model.confirmation else { throw Failure("Missing final close action") }
-        model.answerConfirmation(lastClose.id, allow: true)
         try await controls.press("Skip")
         try await wait(for: "Skip did not close the second agent") { !codex.panes.contains(where: { $0.id == secondAgent.id }) }
         let afterSkip = try ProjectMemory.notes(in: project)
@@ -241,7 +236,6 @@ extension TerminalInteractionProbe {
 
         model.selectTab(replacement.id)
         model.closeActivePane()
-        if let close = model.confirmation { model.answerConfirmation(close.id, allow: true) }
         try await controls.press("Skip")
         model.selectTab(originalTab.id)
         window.setContentSize(NSSize(width: 1024, height: 680))

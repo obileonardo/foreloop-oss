@@ -21,6 +21,7 @@ struct PilotLayout: View {
     }
 
     private var showsInstruments: Bool { model.showSidebar && !model.showThemeInspector }
+    private var browsing: Bool { model.page != nil }
 
     var body: some View {
         let roomy = PilotMetrics.isRoomy(width: width)
@@ -29,8 +30,8 @@ struct PilotLayout: View {
             VStack(spacing: 0) {
                 PilotSessionBand(model: model, space: model.activeSpace, style: style, roomy: roomy, bow: bow)
                     .id(model.activeSpaceID)
-                    .padding(.horizontal, 11)
-                    .padding(.top, bow + 3)
+                    .padding(.horizontal, Gap.inside)
+                    .padding(.top, bow + Gap.hair)
                 HStack(spacing: 0) {
                     if showsInstruments {
                         PilotQuotaTapes(model: model, style: style, roomy: roomy)
@@ -40,10 +41,10 @@ struct PilotLayout: View {
                             .padding(.bottom, bow * 0.5)
                     }
                     PilotRuledTerminal(model: model, space: model.activeSpace, style: style)
-                        .padding(.leading, showsInstruments ? 4 : 14)
-                        .padding(.trailing, showsInstruments ? 8 : 23)
-                        .padding(.top, 5)
-                        .padding(.bottom, bow * 0.5 + 4)
+                        .padding(.leading, showsInstruments ? Gap.tight : style.gaps.group)
+                        .padding(.trailing, showsInstruments ? Gap.close : style.gaps.group)
+                        .padding(.top, Gap.tight)
+                        .padding(.bottom, bow * 0.5 + Gap.tight)
                     if showsInstruments {
                         PilotContextTape(model: model, style: style)
                             .id(model.activeSpaceID)
@@ -52,18 +53,43 @@ struct PilotLayout: View {
                             .padding(.bottom, bow * 0.5)
                     }
                 }
+                .opacity(browsing ? 0 : 1)
+                .behindWorkspaceModal(browsing)
             }
             .background {
-                PilotGlass(style: style, showsInstruments: showsInstruments, bow: bow)
-                    .opacity(0.55 + 0.45 * entrance.glow)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+                if !browsing {
+                    PilotGlass(style: style, showsInstruments: showsInstruments, bow: bow)
+                        .opacity(Light.half + 0.45 * entrance.glow)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
             .clipShape(PilotDisplay(bow: bow))
-            .padding(.horizontal, 8)
-            .padding(.top, 3)
-            if !showsInstruments { CompactMeters(model: model, style: style) }
-            PilotSpaceBar(model: model, style: style)
-                .frame(height: PilotMetrics.barHeight)
+            .padding(.horizontal, Gap.close)
+            .padding(.top, Gap.hair)
+            Group {
+                if !showsInstruments { CompactMeters(model: model, style: style) }
+                PilotSpaceBar(model: model, style: style)
+                    .frame(height: PilotMetrics.barHeight)
+            }
+            .opacity(browsing ? 0 : 1)
+            .behindWorkspaceModal(browsing)
+        }
+        .overlay {
+            // Over a page the display runs the full height, under the same header.
+            Color.clear
+                .anchorPreference(key: PageSlotKey.self, value: .bounds) { $0 }
+                .padding(.top, bow + Gap.hair + PilotMetrics.sessionBandHeight + Gap.close)
+                .padding(.horizontal, Gap.close)
+                .padding(.bottom, Gap.close)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .background {
+            if browsing {
+                PilotGlass(style: style, showsInstruments: false, bow: bow)
+                    .clipShape(PilotDisplay(bow: bow))
+                    .padding(.horizontal, Gap.close).padding(.top, Gap.hair).padding(.bottom, Gap.close)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .background(Color.black)
         .environment(\.pilotEntrance, entrance)
@@ -116,20 +142,29 @@ struct PilotGlass: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
-        Canvas { context, size in
-            let w = size.width, h = size.height, mid = w / 2
-            let face = PilotDisplay(bow: bow).path(in: CGRect(origin: .zero, size: size))
-            let ink = style.ink, red = style.focus
-            context.fill(face, with: .color(style.terminal))
-            context.clip(to: face)
+        ZStack {
+            PilotDisplay(bow: bow).fill(style.terminal)
             // The terminal is a live, unscaled surface. Keep the edge reflections out of its cells.
             if !opaque {
-                for x: CGFloat in [0, w] {
+                HStack(spacing: 0) {
+                    let lit = Gradient(colors: [style.ink.opacity(Light.faint), .clear])
                     let amount: CGFloat = showsInstruments ? 102 : 20
-                    context.fill(face, with: .linearGradient(Gradient(colors: [ink.opacity(0.083), .clear]),
-                        startPoint: CGPoint(x: x, y: 0), endPoint: CGPoint(x: x == 0 ? amount : w - amount, y: 0)))
+                    LinearGradient(gradient: lit, startPoint: .leading, endPoint: .trailing).frame(width: amount)
+                    Spacer(minLength: 0)
+                    LinearGradient(gradient: lit, startPoint: .trailing, endPoint: .leading).frame(width: amount)
                 }
+                .clipShape(PilotDisplay(bow: bow))
             }
+            lines
+        }
+    }
+
+    /// Every line follows the top or the bottom edge, so only those two strips are drawn.
+    private var lines: some View {
+        EdgeCanvas(depth: { _ in EdgeInsets(top: bow + 40, leading: 0, bottom: bow * 0.5 + 18, trailing: 0) }) { context, size in
+            let w = size.width, h = size.height, mid = w / 2
+            let ink = style.ink, red = style.signal
+            context.clip(to: PilotDisplay(bow: bow).path(in: CGRect(origin: .zero, size: size)))
             func arc(_ y: CGFloat, _ rise: CGFloat, _ inset: CGFloat = 0) -> Path {
                 let ratio = max(0, 1 - inset / mid)
                 var p = Path()
@@ -144,24 +179,24 @@ struct PilotGlass: View {
                 for i in 0..<16 {
                     let offset = CGFloat(i) * 2
                     let weight = pow(1 - Double(i) / 16, 2)
-                    context.stroke(arc(bow + offset + 1, bow), with: .color(ink.opacity(0.127 * weight)), lineWidth: 2.2)
-                    context.stroke(arc(h - offset * 0.45, bow * 0.5), with: .color(ink.opacity(0.07 * weight)), lineWidth: 1.2)
+                    context.stroke(arc(bow + offset + 1, bow), with: .color(ink.opacity(0.127 * weight)), lineWidth: LineWeight.strong)
+                    context.stroke(arc(h - offset * 0.45, bow * 0.5), with: .color(ink.opacity(0.07 * weight)), lineWidth: LineWeight.rule)
                 }
             }
             let bright = contrast == .increased
             let crown = arc(bow + 1, bow)
-            context.stroke(crown, with: .linearGradient(Gradient(colors: [ink.opacity(0.28), ink.opacity(0.09),
-                ink.opacity(0.3), ink.opacity(0.09), ink.opacity(0.28)]), startPoint: .zero, endPoint: CGPoint(x: w, y: 0)),
-                lineWidth: bright ? 2 : 1)
+            context.stroke(crown, with: .linearGradient(Gradient(colors: [ink.opacity(Light.low), ink.opacity(Light.faint),
+                ink.opacity(Light.low), ink.opacity(Light.faint), ink.opacity(Light.low)]), startPoint: .zero, endPoint: CGPoint(x: w, y: 0)),
+                lineWidth: bright ? LineWeight.strong : LineWeight.rule)
             if showsSessionRule {
                 let rule = arc(bow + 35, bow * 0.96, 18)
-                context.stroke(rule, with: .color(red.opacity(bright ? 0.9 : 0.54)), lineWidth: 1)
+                context.stroke(rule, with: .color(red.opacity(bright ? Light.full : Light.half)), lineWidth: LineWeight.rule)
                 for end in [CGFloat.zero, 1] {
                     context.stroke(rule.trimmedPath(from: end == 0 ? 0 : 0.968, to: end == 0 ? 0.032 : 1),
-                                   with: .color(red), lineWidth: 2)
+                                   with: .color(red), lineWidth: LineWeight.strong)
                 }
             }
-            context.stroke(arc(h - 3, bow * 0.5, 9), with: .color(red.opacity(bright ? 0.8 : 0.34)), lineWidth: 1)
+            context.stroke(arc(h - 3, bow * 0.5, 9), with: .color(red.opacity(bright ? Light.full : Light.mid)), lineWidth: LineWeight.rule)
         }
     }
 }
@@ -184,7 +219,7 @@ enum PilotMetrics {
 
     /// The dim behind a modal: the study's scrim, the ground at about two thirds.
     static func scrim(_ style: WorkspaceStyle) -> Color {
-        style.isDark ? Color.black.opacity(0.62) : Color(hex: style.pilot.ground).opacity(0.66)
+        style.isDark ? Color.black.opacity(Light.half) : Color(hex: style.pilot.ground).opacity(Light.strong)
     }
 }
 
@@ -220,6 +255,18 @@ enum PilotType {
     static func body(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
 }
 
+/// The same roles at the scale's steps.
+extension PilotType {
+    private static func size(_ step: DesignScale.TypeStep) -> CGFloat { DesignScale.roadster.size(step) }
+    static func micro(_ step: DesignScale.TypeStep) -> Font { micro(size(step)) }
+    static func label(_ step: DesignScale.TypeStep) -> Font { label(size(step)) }
+    static func reading(_ step: DesignScale.TypeStep, weight: Font.Weight = .semibold) -> Font { reading(size(step), weight: weight) }
+    static func title(_ step: DesignScale.TypeStep, weight: Font.Weight = .semibold) -> Font { title(size(step), weight: weight) }
+    static func tab(_ step: DesignScale.TypeStep, weight: Font.Weight = .medium) -> Font { tab(size(step), weight: weight) }
+    static func value(_ step: DesignScale.TypeStep, weight: Font.Weight = .medium) -> Font { value(size(step), weight: weight) }
+    static func body(_ step: DesignScale.TypeStep, weight: Font.Weight = .regular) -> Font { body(size(step), weight: weight) }
+}
+
 extension WorkspaceStyle {
     /// Roadster uses the same surfaces and measured contrast pairs in every Look.
     var pilot: PilotTones { .roadster }
@@ -230,8 +277,8 @@ extension WorkspaceStyle {
 /// The glass and indices fade in together when switching to Roadster.
 /// Reduce Motion opens the settled state immediately.
 enum PilotMotion {
-    static let glow = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.24)
-    static let fill = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.2).delay(0.04)
+    static let glow = WorkspaceMotion.enter(MotionStep.panel)
+    static let fill = WorkspaceMotion.enter(MotionStep.menu).delay(0.04)
 }
 
 /// How far the entrance has come: 0 before it starts, 1 when settled (and always 1 outside it).
@@ -292,7 +339,7 @@ struct PilotLabel: View {
 /// reading on its own.
 struct PilotDot: View {
     let style: WorkspaceStyle
-    var spacing: CGFloat = 12
+    var spacing: CGFloat = Gap.inside
     @Environment(\.displayScale) private var scale
 
     var body: some View {

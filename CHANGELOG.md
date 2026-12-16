@@ -2,6 +2,16 @@
 
 All notable public releases of Foreloop are documented here. Foreloop is pre-1.0 software; layouts, settings schemas, and internal tooling may evolve between minor releases.
 
+## v0.1.10
+
+### Highlights
+- **Unified header-strip navigation & shared design system:** Moved workspace navigation (`Agents`, `Channels`, `Work`, `Activity`, `Settings`, `Tools`) into each layout's own header strip and rebuilt controls, fields, rows, cards, rules, dialogs, empty states, and notices onto one per-layout design scale (`Workstation`, `One Silo`, `Severance`, and `Roadster`), with 24 pt minimum hit targets and custom keyboard focus rings.
+- **Rebuilt workspace pages, portraits, and in-window sheets:** Rebuilt Agents (including five portrait styles per layout, expressions, custom tints, and preserved drafts), Channels (busy task lanes, Discussion, Files, Runs, Inbox, and agent search), Work (Tasks and private Versions), Activity, Settings, Looks, and all 31 dialogs with body-only scrolling and pinned footers down to 1024 x 680.
+- **Unified Workstation Midnight Glass palette:** Harmonized all Workstation Midnight Glass fills, selection plates, active Space keys, switches, rules, and highlights onto a single cobalt family (`#2A44C0` / `#5B82E8` / `#82A5F2`).
+- **Four-layout custom soundscapes:** Each layout now synthesizes its own material-specific audio cues (99 cues per layout) with single-sound press gating and a persistent title-bar mute switch.
+- **Memory & leak remediation:** Eliminated full-window offscreen bitmaps, paused covered Ghostty renderers while full pages are open (verified lossless PTY output and ~46 to 66 ms repaint on close), stopped 0.5 Hz idle view-tree republishing, replaced `TextEditor` in `WorkspaceEditor` with native `NSTextView` teardown, and cleaned up terminal teardown observers, bringing idle 5020 x 2736 memory footprint below 300 MiB across all four layouts.
+- **Per-pane conversation recovery & reliability:** Added scoped Claude, Antigravity, and Grok conversation resume across restarts, accurate Finished/Failed exit states, idle-shell close without redundant prompts, `SSH` config `Include`/symlink discovery, 12-tab overflow scrolling with visible close controls, and 381 Swift tests with 1,475 matching localization keys across English, Spanish, French, and Simplified Chinese.
+
 ## v0.1.9 (Initial Public Preview)
 
 ### Highlights

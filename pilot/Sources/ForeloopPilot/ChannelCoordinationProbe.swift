@@ -194,7 +194,7 @@ extension TerminalInteractionProbe {
         try await wait(for: "Approvals did not close") { window.openModal == nil }
         model.inspectProject(.channels, for: project)
         try await wait(for: "Channels did not appear") { model.workspaceSheet == .channels && window.openModal == nil }
-        try await captureChannelPage("Run History", showing: ["Send Result to Inbox"], capture: { try capture($0, "channel-inbox-forwarding") })
+        try await captureChannelPage("Runs", showing: ["Send Result to Inbox"], capture: { try capture($0, "channel-inbox-forwarding") })
         try await captureChannelPage("Inbox", showing: ["Assigned task", "Mark Read"], capture: { try capture($0, "channel-agent-inbox") })
         try "Two actual child processes contended for Sources/Edit.txt. The second waited without starting and ran after release. A stale approval never reached its child. The deadline killed and reaped the timeout fixture. Both worktrees and the original file retained their contents. The addressed recipient received the completed result once. Its embedded control text changed no tickets or approvals. The next receiving child saw the result only after its human reviewed and approved the exact input. Successful completion acknowledged the delivery. The native Inbox displayed assigned tasks and Mark Read.\n"
             .write(to: directory.appendingPathComponent("channel-coordination-report.txt"), atomically: true, encoding: .utf8)

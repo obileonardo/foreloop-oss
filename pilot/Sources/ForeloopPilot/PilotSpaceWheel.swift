@@ -8,7 +8,6 @@ struct PilotSpaceWheel: View {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
     @State private var turn: PilotWheelMotion?
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -97,7 +96,6 @@ struct PilotSpaceWheel: View {
                     let duplicate = PilotWheelMotion.nearest(index, from: centre, count: spaces.count) != slot
                     let prominence = max(0, 1 - depth)
                     let fade = min(1, (edge - depth) * 2)
-                    let dim = contrast == .increased ? 1 : max(0.48, 1 - depth * 0.36)
                     PilotWheelKey(space: space, model: model, style: style, prominence: prominence,
                                   meter: model.spaceMeter(for: space.id), duplicate: duplicate) {
                         travel(to: slot, from: turn?.destination ?? centre)
@@ -105,7 +103,7 @@ struct PilotSpaceWheel: View {
                     }
                     .frame(width: step * (0.97 + 0.21 * prominence), height: 66)
                     .scaleEffect(1 - min(0.2, depth * 0.11))
-                    .opacity(dim * fade)
+                    .opacity(fade)
                     .offset(x: step * distance * (1.25 - 0.105 * depth), y: -3 + min(8, depth * 5))
                     .accessibilityHidden(duplicate || depth > Double(radius) + 0.5)
                     .zIndex(-depth)
@@ -199,7 +197,7 @@ struct PilotClusterSeat: View {
             HStack(spacing: 3) {
                 ForEach(0..<count, id: \.self) { slot in
                     Rectangle()
-                        .fill(slot == index ? style.focus : style.ink.opacity(0.31))
+                        .fill(slot == index ? style.signal : style.ink.opacity(0.31))
                         .frame(width: slot == index ? 9 : 4, height: slot == index ? 3 : 2)
                 }
             }

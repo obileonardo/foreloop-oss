@@ -22,7 +22,7 @@ Foreloop is structured as a single SwiftPM package under `pilot/`:
 | `ForeloopCore` | `pilot/Sources/ForeloopCore/` | Pure domain models, SQLite stores (`ChannelStore`, `ProjectWork`, `ProjectVersions`, `SkillActivity`), `SafetyGuards`, `ProjectFileAccess` (`O_NOFOLLOW`), `ClaudeOwnStatusLine`, `ChannelProvider`, `ChannelRunClaims`, usage/quota parsers, theme/palette math, and `PrivateUpdate` / `PrivateUpdateService`. Fully testable without AppKit or a window server. |
 | `ForeloopPTY` | `pilot/Sources/ForeloopPTY/` | Minimal C helper (`ForeloopPTY.c` / `.h`) for POSIX PTY management and capture support. |
 | `ForeloopPilot` | `pilot/Sources/ForeloopPilot/` | Native SwiftUI + AppKit desktop app: Ghostty surface bridge, 4 layouts (`Workstation`, `One Silo`, `Severance`, `Roadster`), Workspace pages (`Agents`, `Channels`, `Work`, `Activity`), `ProviderDiscovery`, `ManagedChannelRun`, `AgentHighlights.metal`, Settings, Looks, and audio cues. |
-| `ForeloopCoreTests` | `pilot/Tests/ForeloopCoreTests/` | 323 fast, deterministic unit and integration tests using **Swift Testing** (`import Testing`). Runs in ~1 to 2 seconds with zero network or provider account requirements. |
+| `ForeloopCoreTests` | `pilot/Tests/ForeloopCoreTests/` | 381 fast, deterministic unit and integration tests using **Swift Testing** (`import Testing`). Runs in ~20 to 30 seconds with zero network or provider account requirements. |
 
 ---
 
@@ -33,13 +33,13 @@ All commands run from `pilot/` (or using `make -C pilot <target>`):
 ```sh
 cd pilot
 
-# Run all 323 Swift tests
+# Run all 381 Swift tests
 make test
 
 # Run a single test or matching filter
 swift test --cache-path .build/spm-cache --scratch-path .build --filter PrivateUpdateTests
 
-# Verify localization parity across en, es, fr, and zh-Hans (856 keys each)
+# Verify localization parity across en, es, fr, and zh-Hans (1,475 keys each)
 python3 scripts/check-localizations.py
 
 # Syntax-check shell and Python scripts
@@ -91,14 +91,14 @@ Maintainers producing official signed releases use `pilot/scripts/release.sh` vi
 cd pilot
 
 # 1. Local optimized, hardened-runtime, Developer ID signed build (no Apple upload)
-make release-build TAG=v0.1.9 BUILD_NUMBER=75
+make release-build TAG=v0.1.10 BUILD_NUMBER=77
 
 # 2. Full signed + Apple-notarized + stapled + Gatekeeper-verified + SHA-256 release
-make release TAG=v0.1.9 BUILD_NUMBER=75 NOTARY_PROFILE=foreloop
+make release TAG=v0.1.10 BUILD_NUMBER=77 NOTARY_PROFILE=foreloop
 ```
 
 `release.sh` automatically:
-1. Runs `make test` (all 323 tests).
+1. Runs `make test` (all 381 tests).
 2. Builds an optimized `release` bundle with `VARIANT=daily HARDENED=1`, embedding `LICENSE` and `THIRD_PARTY_NOTICES.md` into `Foreloop.app/Contents/Resources/` and keeping `ForeloopUpdateChannel=public` + `ForeloopUpdateRepository=obileonardo/foreloop-oss` from `pilot/scripts/Info.plist`.
 3. Verifies Developer ID signature, hardened runtime, secure timestamp, and microphone-only entitlements (`pilot/scripts/Foreloop.entitlements`), rejecting `get-task-allow`.
 4. Submits the archive via `xcrun notarytool` (`notarize` mode), staples the ticket, validates Gatekeeper (`spctl --assess`) on both the built bundle and a freshly quarantined download copy, and emits `Foreloop-<TAG>.zip.sha256`.

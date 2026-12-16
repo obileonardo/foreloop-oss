@@ -35,6 +35,7 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
     case exploreAgents
     case approvals
     case files
+    case call, joinCall
 
     var id: String { rawValue }
 
@@ -46,21 +47,13 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
         case .exploreAgents: InterfaceLanguage.text("Explore Agents")
         case .approvals: InterfaceLanguage.text("Approvals")
         case .files: InterfaceLanguage.text("Project Files")
+        case .call: InterfaceLanguage.text("Local Call")
+        case .joinCall: InterfaceLanguage.text("Join Local Call")
         }
     }
 
-    var dossierPath: String { "FORELOOP // " + title.uppercased() }
-
-    var dossierCode: String {
-        switch self {
-        case .looks: "FL-LOK / 02"
-        case .settings: "FL-SYS / 01"
-        case .projects: "FL-PRJ / 04"
-        case .exploreAgents: "FL-AGT / 03"
-        case .approvals: "FL-APR / 05"
-        case .files: "FL-FIL / 06"
-        }
-    }
+    /// A call stands beside the terminal: you go on typing, splitting and switching Spaces while it is open.
+    var staysBeside: Bool { self == .call || self == .joinCall }
 
     var icon: WorkspaceIcon {
         switch self {
@@ -70,6 +63,7 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
         case .exploreAgents: .bot
         case .approvals: .approval
         case .files: .file
+        case .call, .joinCall: .localCall
         }
     }
 
@@ -84,6 +78,7 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
         case .exploreAgents: return onCRT ? CGSize(width: 960, height: 686) : CGSize(width: 920, height: 636)
         case .approvals: return onCRT ? CGSize(width: 900, height: 590) : CGSize(width: 840, height: 540)
         case .files: return CGSize(width: 520, height: 600)
+        case .call, .joinCall: return CGSize(width: 480, height: 320)
         }
     }
 
@@ -96,6 +91,7 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
         case .exploreAgents: CGSize(width: 580, height: 400)
         case .approvals: CGSize(width: 540, height: 360)
         case .files: CGSize(width: 340, height: 340)
+        case .call, .joinCall: CGSize(width: 480, height: 160)
         }
     }
 
@@ -119,6 +115,31 @@ enum FloatingWindowKind: String, CaseIterable, Identifiable, Hashable {
         case .exploreAgents: CGSize(width: 0, height: 0)
         case .approvals: CGSize(width: min(halfW * 0.35, 56), height: min(halfH * 1.4, 28))
         case .files: CGSize(width: -min(container.width * 0.20, 190), height: min(halfH, 18))
+        // The far corners, where a terminal has the least to say.
+        case .call: CGSize(width: container.width, height: container.height)
+        case .joinCall: CGSize(width: container.width, height: -container.height)
+        }
+    }
+}
+
+private extension WorkspaceStyle {
+    /// How far the Space's name and the page keys reach down from the top of the window.
+    var headerDepth: CGFloat {
+        switch chrome {
+        case .controlPanel: 48
+        case .siloRegister: 140
+        case .pilotHUD: 84
+        case .severanceHousing: 0
+        }
+    }
+
+    /// How far the Spaces reach up from the bottom of the window. The tube keeps its windows above its own.
+    var spaceBarDepth: CGFloat {
+        switch chrome {
+        case .controlPanel: 72
+        case .siloRegister: 48
+        case .pilotHUD: 108
+        case .severanceHousing: 0
         }
     }
 }
@@ -140,14 +161,16 @@ extension EnvironmentValues {
 /// click-to-focus, smooth title-bar dragging and full per-layout visual cohesion.
 struct FloatingWindowsOverlay: View {
     @ObservedObject var model: PilotModel
+    /// Handed over, not read from the model, so the last window is still there to fade once the model has let it go.
+    let windows: [FloatingWindowKind]
     let style: WorkspaceStyle
 
     var body: some View {
         GeometryReader { geometry in
             let bounds = geometry.size
             ZStack {
-                ForEach(Array(model.openWindows.enumerated()), id: \.element.id) { index, kind in
-                    let isFront = index == model.openWindows.count - 1
+                ForEach(Array(windows.enumerated()), id: \.element.id) { index, kind in
+                    let isFront = index == windows.count - 1
                     FloatingWindowShell(
                         kind: kind,
                         model: model,
@@ -157,6 +180,8 @@ struct FloatingWindowsOverlay: View {
                     ) {
                         windowBody(for: kind)
                     }
+                    .arrives(.window)
+                    .transition(.surface)
                     .zIndex(Double(index + 1))
                 }
             }
@@ -183,6 +208,10 @@ struct FloatingWindowsOverlay: View {
                 ProjectFileBrowser(model: model, project: project, style: style)
                     .id(project.id)
             }
+        case .call:
+            LocalCallPanel(model: model, call: model.calls.host, guest: false)
+        case .joinCall:
+            LocalCallPanel(model: model, call: model.calls.guest, guest: true)
         }
     }
 }
@@ -234,7 +263,12 @@ private struct FloatingWindowShell<Content: View>: View {
     }
 
     private var baseOffset: CGSize {
-        model.windowOffsets[kind] ?? kind.initialOffset(in: containerSize)
+        if let placed = model.windowOffsets[kind] { return placed }
+        var start = clamped(kind.initialOffset(in: containerSize), for: windowSize)
+        // A call stands in the lower corner for a long time, so it leaves the Spaces in reach.
+        if kind == .call { start.height -= style.spaceBarDepth }
+        if kind == .joinCall { start.height += style.headerDepth }
+        return start
     }
 
     private func clamped(_ offset: CGSize, for size: CGSize) -> CGSize {
@@ -260,6 +294,7 @@ private struct FloatingWindowShell<Content: View>: View {
             if !isShaded {
                 content()
                     .environment(\.embeddedInFloatingWindow, true)
+                    .environment(\.windowIsNamed, true)
                     .environment(\.severanceProgramSize, CGSize(width: size.width, height: contentHeight))
                     .frame(width: size.width, height: contentHeight)
                     .clipped()
@@ -272,17 +307,13 @@ private struct FloatingWindowShell<Content: View>: View {
         // of the window's text, controls and scroll views.
         .background {
             windowClipShape.fill(windowBackground)
-                .shadow(color: primaryShadowColor,
-                        radius: isFront ? (style.onCRT ? 24 : 22) : (style.onCRT ? 14 : 10),
-                        y: isFront ? 12 : (style.onCRT ? 6 : 5))
-                .shadow(color: style.onCRT && isFront ? SeveranceDossierPalette.halo.opacity(0.22 * max(0.35, crtStrength)) : .clear,
-                        radius: 10)
+                .castShadow(isFront ? .window : .behind, style)
         }
         .overlay { windowBorder }
         .overlay(alignment: .bottomTrailing) {
             if !isShaded {
                 resizeCornerGrip
-                    .padding(5)
+                    .padding(Gap.tight)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -307,15 +338,14 @@ private struct FloatingWindowShell<Content: View>: View {
             }
         )
         .onExitCommand {
-            if isFront { model.closeFloatingWindow(kind) }
+            // Escape never ends a call that is under way.
+            if isFront, !model.calls.isLive(kind) { model.closeFloatingWindow(kind) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(kind.title) window")
+        .accessibilityLabel(InterfaceLanguage.format("%@ window", InterfaceLanguage.text(kind.title)))
     }
 
-    private var titleBarHeight: CGFloat {
-        40
-    }
+    private var titleBarHeight: CGFloat { Height.bar }
 
     // MARK: Free edge and corner resizing
 
@@ -454,23 +484,16 @@ private struct FloatingWindowShell<Content: View>: View {
     private var resizeCornerGrip: some View {
         let strokeColor: Color = style.onCRT
             ? (isFront ? SeveranceDossierPalette.titleBarEdge : SeveranceDossierPalette.divider)
-            : style.secondary.opacity(0.65)
+            : style.secondary.opacity(Light.strong)
         return Canvas { context, size in
             var lines = Path()
             for inset in [CGFloat(2), 6, 10] {
                 lines.move(to: CGPoint(x: size.width - inset, y: size.height))
                 lines.addLine(to: CGPoint(x: size.width, y: size.height - inset))
             }
-            context.stroke(lines, with: .color(strokeColor), lineWidth: 1.2)
+            context.stroke(lines, with: .color(strokeColor), lineWidth: LineWeight.rule)
         }
         .frame(width: 12, height: 12)
-    }
-
-    private var primaryShadowColor: Color {
-        if style.onCRT {
-            return Color(hex: "#00060D").opacity(isFront ? 0.84 : 0.64)
-        }
-        return .black.opacity(style.isDark ? (isFront ? 0.56 : 0.34) : (isFront ? 0.22 : 0.12))
     }
 
     private var windowClipShape: AnyShape {
@@ -506,23 +529,23 @@ private struct FloatingWindowShell<Content: View>: View {
             ZStack {
                 // Razor-sharp outer dark cut-out so overlapping teal-rimmed windows separate cleanly.
                 CRTCurvedBox(bow: -1.1, cornerRadius: 2)
-                    .stroke(Color(hex: "#010810").opacity(0.92), lineWidth: 2.6)
+                    .stroke(Color(hex: "#010810").opacity(Light.full), lineWidth: LineWeight.heavy)
                 // Crisp metallic cyan-teal perimeter border (`sev-panels-retro-os-dossier`).
                 CRTCurvedBox(bow: -1.1, cornerRadius: 2)
                     .stroke(
                         isFront ? SeveranceDossierPalette.frameActive : SeveranceDossierPalette.frameInactive,
-                        lineWidth: isFront ? 1.25 : 1.0
+                        lineWidth: isFront ? LineWeight.rule : LineWeight.rule
                     )
             }
             .allowsHitTesting(false)
         case .siloRegister:
             let colors = SiloColors(style.siloTheme)
             Rectangle()
-                .strokeBorder(isFront ? colors.rule : colors.rule.opacity(0.52), lineWidth: isFront ? 1.25 : 1)
+                .strokeBorder(isFront ? colors.rule : colors.rule.opacity(Light.half), lineWidth: isFront ? LineWeight.rule : LineWeight.rule)
                 .allowsHitTesting(false)
         case .pilotHUD:
             PilotPlate(cut: 13, shoulder: true)
-                .stroke(style.focus.opacity(isFront ? 0.9 : 0.45), lineWidth: 1.5)
+                .stroke(style.focus.opacity(isFront ? Light.full : Light.mid), lineWidth: LineWeight.frame)
                 .overlay { if isFront { PilotLiveEdge(style: style) } }
                 .allowsHitTesting(false)
         case .controlPanel:
@@ -534,13 +557,7 @@ private struct FloatingWindowShell<Content: View>: View {
 
     @ViewBuilder
     private var titleBar: some View {
-        Group {
-            if style.chrome == .severanceHousing {
-                severanceRetroTitleBar
-            } else {
-                standardTitleBar
-            }
-        }
+        windowBar
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 2, coordinateSpace: .named("floatingDesktop"))
@@ -558,260 +575,41 @@ private struct FloatingWindowShell<Content: View>: View {
                 }
         )
         .onTapGesture(count: 2) {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+            withAnimation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.menu)) {
                 if isShaded { isShaded = false }
                 isExpanded.toggle()
             }
         }
     }
 
-    /// Retro-OS Dossier title bar (`sev-panels-retro-os-dossier`): steel-teal header band, square emblem,
-    /// tracked system path, telemetry code and three crisp 22 x 22 square window buttons (`-`, square, `x`).
-    private var severanceRetroTitleBar: some View {
-        HStack(spacing: 10) {
-            // Square window emblem
-            ZStack {
-                Rectangle()
-                    .fill(SeveranceDossierPalette.controlFill)
-                    .frame(width: 22, height: 22)
-                    .overlay(Rectangle().strokeBorder(
-                        isFront ? SeveranceDossierPalette.titleBarEdge : SeveranceDossierPalette.frameInactive,
-                        lineWidth: 1
-                    ))
-                CapsaGlyph(icon: kind.icon, style: style.look.icons, size: 14)
-                    .foregroundStyle(isFront ? SeveranceDossierPalette.ink : SeveranceDossierPalette.secondary)
+    /// The window's name, the way to its neighbour, and its keys. The tube adds the dossier's shade and size keys.
+    private var windowBar: some View {
+        WindowBar(title: InterfaceLanguage.text(kind.title), icon: kind.icon, front: isFront, movable: true,
+                  closeLabel: InterfaceLanguage.format("Close %@", InterfaceLanguage.text(kind.title)),
+                  onClose: { model.closeFloatingWindow(kind) }) {
+            if kind == .looks {
+                WorkspaceButton("Settings", icon: .settings, role: .quiet, size: .small, spoken: "Open Settings") { model.openFloatingWindow(.settings) }
+                    .workspaceHelp("Open Settings", shortcut: model.shortcut(.settings).label)
+            } else if kind == .settings {
+                WorkspaceButton("Looks", icon: .looks, role: .quiet, size: .small, spoken: "Open Looks") { model.openFloatingWindow(.looks) }
+                    .workspaceHelp("Open Looks", shortcut: model.shortcut(.looks).label)
             }
-
-            Text(kind.dossierPath)
-                .font(SeveranceFace.font(13.5))
-                .tracking(1.05)
-                .foregroundStyle(isFront ? SeveranceDossierPalette.ink : SeveranceDossierPalette.secondary)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: 10)
-
-            Text(kind.dossierCode)
-                .font(SeveranceFace.font(11.5))
-                .tracking(0.85)
-                .foregroundStyle(SeveranceDossierPalette.secondary.opacity(isFront ? 0.92 : 0.62))
-                .lineLimit(1)
-                .padding(.trailing, 2)
-
-            // Three crisp Retro-OS square window controls: shade (-), expand/restore ([]), close (x).
-            HStack(spacing: 6) {
-                RetroOSWindowButton(
-                    symbol: .shade(isShaded),
-                    isFront: isFront,
-                    label: isShaded ? "Expand \(kind.title) shade" : "Shade \(kind.title) window",
-                    help: isShaded ? "Restore window" : "Shade to title bar"
-                ) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                        isShaded.toggle()
-                    }
+            if style.onCRT {
+                let kindName = InterfaceLanguage.text(kind.title)
+                RetroOSWindowButton(symbol: .shade(isShaded), isFront: isFront,
+                                    label: InterfaceLanguage.format(isShaded ? "Expand %@ shade" : "Shade %@ window", kindName),
+                                    help: InterfaceLanguage.text(isShaded ? "Restore window" : "Shade to title bar")) {
+                    withAnimation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.state)) { isShaded.toggle() }
                 }
-                RetroOSWindowButton(
-                    symbol: .expand(isExpanded),
-                    isFront: isFront,
-                    label: isExpanded ? "Restore \(kind.title) size" : "Expand \(kind.title) window",
-                    help: isExpanded ? "Restore default size" : "Expand window"
-                ) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                RetroOSWindowButton(symbol: .expand(isExpanded), isFront: isFront,
+                                    label: InterfaceLanguage.format(isExpanded ? "Restore %@ size" : "Expand %@ window", kindName),
+                                    help: InterfaceLanguage.text(isExpanded ? "Restore default size" : "Expand window")) {
+                    withAnimation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.state)) {
                         if isShaded { isShaded = false }
                         isExpanded.toggle()
                     }
                 }
-                RetroOSWindowButton(
-                    symbol: .close,
-                    isFront: isFront,
-                    label: "Close \(kind.title)",
-                    help: "Close \(kind.title) (Escape)"
-                ) {
-                    model.closeFloatingWindow(kind)
-                }
             }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: titleBarHeight)
-        .background {
-            ZStack(alignment: .top) {
-                isFront ? SeveranceDossierPalette.titleBarActive : SeveranceDossierPalette.titleBarInactive
-                // Subtle top brushed-steel highlight along the Retro-OS title bar bevel
-                Rectangle()
-                    .fill(SeveranceDossierPalette.ink.opacity(isFront ? 0.22 : 0.06))
-                    .frame(height: 1)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(isFront ? SeveranceDossierPalette.titleBarEdge : SeveranceDossierPalette.divider)
-                .frame(height: 1)
-        }
-    }
-
-    private var standardTitleBar: some View {
-        HStack(spacing: 8) {
-            dragGrip
-            titleBadge
-            Spacer(minLength: 8)
-            crossJumpAction
-            closeButton
-        }
-        .padding(.horizontal, 16)
-        .frame(height: titleBarHeight)
-        .background(titleBarBackground)
-        .overlay(alignment: .bottom) {
-            titleBarDivider
-        }
-    }
-
-    /// Subtle grip dots indicating the bar can be dragged to move the window.
-    private var dragGrip: some View {
-        let dotColor: Color = switch style.chrome {
-        case .severanceHousing: Color(hex: SeverancePalette.secondary).opacity(isFront ? 0.9 : 0.5)
-        case .siloRegister: SiloColors(style.siloTheme).dim.opacity(isFront ? 0.85 : 0.45)
-        case .pilotHUD: style.ink.opacity(isFront ? 0.75 : 0.4)
-        case .controlPanel: style.mist.opacity(isFront ? 0.85 : 0.45)
-        }
-        return VStack(spacing: 2.5) {
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(spacing: 2.5) {
-                    Rectangle().fill(dotColor).frame(width: 2, height: 2)
-                    Rectangle().fill(dotColor).frame(width: 2, height: 2)
-                }
-            }
-        }
-        .padding(.trailing, 2)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var titleBadge: some View {
-        switch style.chrome {
-        case .severanceHousing:
-            EmptyView()
-        case .siloRegister:
-            let colors = SiloColors(style.siloTheme)
-            HStack(spacing: 8) {
-                CapsaGlyph(icon: kind.icon, style: style.look.icons, size: 22, layout: .silo, framed: true)
-                    .foregroundStyle(isFront ? colors.ink : colors.dim)
-                Text(verbatim: "+/--")
-                    .font(SiloType.mono(11.5, .bold))
-                    .foregroundStyle(colors.dim)
-                    .accessibilityHidden(true)
-                Text(kind.title.uppercased())
-                    .font(SiloType.label(12.5, .bold))
-                    .tracking(1.1)
-                    .foregroundStyle(isFront ? colors.ink : colors.dim)
-            }
-            .accessibilityAddTraits(.isHeader)
-        case .pilotHUD:
-            HStack(spacing: 8) {
-                CapsaGlyph(icon: kind.icon, style: style.look.icons, size: 15, layout: .roadster)
-                    .foregroundStyle(isFront ? style.accentInk : style.ink)
-                    .frame(width: 22, height: 20)
-                    .background(isFront ? style.focus : .clear)
-                Text(kind.title.uppercased())
-                    .font(PilotType.title(13.5, weight: .bold))
-                    .tracking(1.0)
-            }
-            .foregroundStyle(style.ink)
-            .accessibilityAddTraits(.isHeader)
-        case .controlPanel:
-            WorkstationTitlePlate(title: kind.title, icon: kind.icon, style: style, active: isFront)
-        }
-    }
-
-    /// Quick jump between Settings and Looks so both stay one click apart.
-    @ViewBuilder
-    private var crossJumpAction: some View {
-        if kind == .looks {
-            quickLinkButton(title: InterfaceLanguage.text("Settings"), icon: .settings, shortcut: model.shortcut(.settings).label) {
-                model.openFloatingWindow(.settings)
-            }
-        } else if kind == .settings {
-            quickLinkButton(title: InterfaceLanguage.text("Looks"), icon: .looks, shortcut: model.shortcut(.looks).label) {
-                model.openFloatingWindow(.looks)
-            }
-        }
-    }
-
-    private func quickLinkButton(title: String, icon: WorkspaceIcon, shortcut: String, action: @escaping () -> Void) -> some View {
-        let onSilo = style.chrome == .siloRegister
-        let siloColors = SiloColors(style.siloTheme)
-        let fg: Color = onSilo ? siloColors.ink : style.secondary
-        let stroke: Color = onSilo ? siloColors.rule.opacity(0.8) : style.border
-        return Button(action: action) {
-            HStack(spacing: 6) {
-                CapsaGlyph(icon: icon, style: style.look.icons, size: onSilo ? 15 : 13, layout: style.layout)
-                Text(onSilo ? title.uppercased() : title)
-                    .font(style.monoFont(size: 11, weight: .semibold))
-                    .tracking(onSilo ? 0.7 : 0.5)
-            }
-            .foregroundStyle(fg)
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(onSilo ? siloColors.ground.opacity(0.55) : .clear)
-            .overlay(RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(stroke, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Open \(title) (\(shortcut))")
-        .accessibilityLabel("Open \(title)")
-    }
-
-    private var closeButton: some View {
-        let onSilo = style.chrome == .siloRegister
-        let siloColors = SiloColors(style.siloTheme)
-        let fg: Color = onSilo ? siloColors.ink : style.ink
-        let stroke: Color = onSilo ? siloColors.rule.opacity(0.8) : style.border
-        return Button { model.closeFloatingWindow(kind) } label: {
-            HStack(spacing: 5) {
-                if onSilo {
-                    Text("ESC")
-                        .font(SiloType.mono(10, .bold))
-                        .tracking(0.7)
-                }
-                CapsaGlyph(icon: .close, style: style.look.icons, size: 13, layout: style.layout)
-            }
-            .foregroundStyle(fg)
-            .padding(.horizontal, onSilo ? 9 : 8)
-            .frame(height: 26)
-            .background(onSilo ? siloColors.ground.opacity(0.55) : .clear)
-            .overlay(RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(stroke, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .surfaceFocusRing(style)
-        .accessibilityLabel("Close \(kind.title)")
-        .help("Close \(kind.title) (Escape)")
-    }
-
-    @ViewBuilder
-    private var titleBarBackground: some View {
-        switch style.chrome {
-        case .severanceHousing:
-            SeveranceDossierPalette.titleBarActive
-        case .siloRegister:
-            SiloHeaderBandFill(active: isFront, theme: style.siloTheme)
-        case .pilotHUD:
-            style.focus.opacity(isFront ? 0.16 : 0.05)
-        case .controlPanel:
-            style.drawingSurface
-        }
-    }
-
-    @ViewBuilder
-    private var titleBarDivider: some View {
-        switch style.chrome {
-        case .severanceHousing:
-            Rectangle().fill(SeveranceDossierPalette.titleBarEdge).frame(height: 1)
-        case .siloRegister:
-            Rectangle().fill(SiloColors(style.siloTheme).rule).frame(height: 1)
-        case .pilotHUD:
-            Rectangle().fill(style.rim).frame(height: 1)
-        case .controlPanel:
-            Rectangle().fill(style.bracket).frame(height: 1)
         }
     }
 }
@@ -842,7 +640,7 @@ private struct ResizeCursorArea: NSViewRepresentable {
     }
 }
 
-/// Crisp 22 x 22 square Retro-OS window control button (`sev-panels-retro-os-dossier`), shared by both
+/// Crisp 24 x 24 square Retro-OS window control button (`sev-panels-retro-os-dossier`), shared by both
 /// floating windows and Severance modal dialogs for consistent sizing, legibility and tactile feedback.
 struct RetroOSWindowButton: View {
     enum Symbol {
@@ -891,289 +689,36 @@ private struct RetroOSWindowButtonStyle: ButtonStyle {
             case .shade(let shaded):
                 var p = Path()
                 let y = shaded ? size.height * 0.36 : size.height * 0.68
-                p.move(to: CGPoint(x: 5, y: y))
-                p.addLine(to: CGPoint(x: size.width - 5, y: y))
-                context.stroke(p, with: .color(glyphInk), lineWidth: 1.75)
+                p.move(to: CGPoint(x: 6, y: y))
+                p.addLine(to: CGPoint(x: size.width - 6, y: y))
+                context.stroke(p, with: .color(glyphInk), lineWidth: LineWeight.frame)
             case .expand(let expanded):
                 if expanded {
-                    let back = CGRect(x: 7, y: 4.5, width: 9.5, height: 9.5)
-                    let front = CGRect(x: 4.5, y: 7, width: 9.5, height: 9.5)
-                    context.stroke(Path(back), with: .color(glyphInk.opacity(0.78)), lineWidth: 1.35)
+                    let back = CGRect(x: 8, y: 5, width: 10, height: 10)
+                    let front = CGRect(x: 5, y: 8, width: 10, height: 10)
+                    context.stroke(Path(back), with: .color(glyphInk.opacity(Light.full)), lineWidth: LineWeight.frame)
                     context.fill(Path(front), with: .color(fill))
-                    context.stroke(Path(front), with: .color(glyphInk), lineWidth: 1.45)
+                    context.stroke(Path(front), with: .color(glyphInk), lineWidth: LineWeight.frame)
                 } else {
-                    let box = CGRect(x: 4.5, y: 4.5, width: size.width - 9, height: size.height - 9)
-                    context.stroke(Path(box), with: .color(glyphInk), lineWidth: 1.45)
+                    let box = CGRect(x: 5, y: 5, width: size.width - 10, height: size.height - 10)
+                    context.stroke(Path(box), with: .color(glyphInk), lineWidth: LineWeight.frame)
                     var cap = Path()
-                    cap.move(to: CGPoint(x: box.minX, y: box.minY + 2))
-                    cap.addLine(to: CGPoint(x: box.maxX, y: box.minY + 2))
-                    context.stroke(cap, with: .color(glyphInk), lineWidth: 1.75)
+                    cap.move(to: CGPoint(x: box.minX, y: box.minY + 2.5))
+                    cap.addLine(to: CGPoint(x: box.maxX, y: box.minY + 2.5))
+                    context.stroke(cap, with: .color(glyphInk), lineWidth: LineWeight.frame)
                 }
             case .close:
                 var p = Path()
-                p.move(to: CGPoint(x: 5.5, y: 5.5))
-                p.addLine(to: CGPoint(x: size.width - 5.5, y: size.height - 5.5))
-                p.move(to: CGPoint(x: size.width - 5.5, y: 5.5))
-                p.addLine(to: CGPoint(x: 5.5, y: size.height - 5.5))
-                context.stroke(p, with: .color(glyphInk), lineWidth: 1.7)
+                p.move(to: CGPoint(x: 6, y: 6))
+                p.addLine(to: CGPoint(x: size.width - 6, y: size.height - 6))
+                p.move(to: CGPoint(x: size.width - 6, y: 6))
+                p.addLine(to: CGPoint(x: 6, y: size.height - 6))
+                context.stroke(p, with: .color(glyphInk), lineWidth: LineWeight.frame)
             }
         }
-        .frame(width: 22, height: 22)
+        .frame(width: Height.small, height: Height.small)
         .background(fill)
-        .overlay(Rectangle().strokeBorder(border, lineWidth: 1.1))
+        .overlay(Rectangle().strokeBorder(border, lineWidth: LineWeight.rule))
         .contentShape(Rectangle())
-    }
-}
-
-// MARK: Shared Severance Retro-OS Dossier Primitives
-
-/// Recessed identity header banner matching the top property block in `sev-panels-retro-os-dossier`.
-struct SeveranceDossierBanner<Trailing: View>: View {
-    let title: String
-    let subtitle: String
-    let badgeCode: String
-    let icon: WorkspaceIcon?
-    var useCrestMark: Bool = false
-    let iconStyle: WorkspaceLook.IconStyle
-    @ViewBuilder var trailing: () -> Trailing
-
-    init(
-        title: String,
-        subtitle: String,
-        badgeCode: String,
-        icon: WorkspaceIcon? = nil,
-        useCrestMark: Bool = false,
-        iconStyle: WorkspaceLook.IconStyle,
-        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.badgeCode = badgeCode
-        self.icon = icon
-        self.useCrestMark = useCrestMark
-        self.iconStyle = iconStyle
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        HStack(spacing: 16) {
-            // Framed dossier emblem plate
-            ZStack {
-                Rectangle()
-                    .fill(SeveranceDossierPalette.body)
-                    .frame(width: 46, height: 46)
-                    .overlay(Rectangle().strokeBorder(SeveranceDossierPalette.titleBarEdge, lineWidth: 1.1))
-                if useCrestMark {
-                    ThemeLogoMark(
-                        layout: .severance,
-                        color: SeveranceDossierPalette.ink,
-                        secondary: SeveranceDossierPalette.secondary,
-                        size: 28
-                    )
-                } else if let icon {
-                    CapsaGlyph(icon: icon, style: iconStyle, size: 24)
-                        .foregroundStyle(SeveranceDossierPalette.ink)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title.uppercased())
-                    .font(SeveranceFace.font(19))
-                    .tracking(1.1)
-                    .foregroundStyle(SeveranceDossierPalette.ink)
-                    .lineLimit(1)
-                Text(subtitle.uppercased())
-                    .font(SeveranceFace.font(12.5))
-                    .tracking(0.85)
-                    .foregroundStyle(SeveranceDossierPalette.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 12)
-
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(badgeCode)
-                    .font(SeveranceFace.font(11.5))
-                    .tracking(0.9)
-                    .foregroundStyle(SeveranceDossierPalette.secondary)
-                    .padding(.horizontal, 9)
-                    .frame(height: 24)
-                    .background(SeveranceDossierPalette.body)
-                    .overlay(Rectangle().strokeBorder(SeveranceDossierPalette.divider, lineWidth: 1))
-                trailing()
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(SeveranceDossierPalette.banner)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(SeveranceDossierPalette.divider).frame(height: 1)
-        }
-    }
-}
-
-/// Retro-OS joined horizontal tab bar (`General | Security | Metadata | Audit` in `sev-panels-retro-os-dossier`).
-struct SeveranceDossierTabBar<Tab: Hashable & Identifiable>: View {
-    let tabs: [Tab]
-    @Binding var selection: Tab
-    let label: (Tab) -> String
-    var onSelect: ((Tab) -> Void)? = nil
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            ForEach(tabs) { tab in
-                let selected = selection == tab
-                Button {
-                    selection = tab
-                    onSelect?(tab)
-                } label: {
-                    Text(label(tab).uppercased())
-                        .font(SeveranceFace.font(13.5))
-                        .tracking(0.8)
-                        .lineLimit(1)
-                        .foregroundStyle(selected ? SeveranceDossierPalette.focus : SeveranceDossierPalette.secondary)
-                        .padding(.horizontal, 16)
-                        .frame(height: selected ? 36 : 32)
-                        .background(selected ? SeveranceDossierPalette.body : SeveranceDossierPalette.tabInactive)
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(selected ? SeveranceDossierPalette.ink : SeveranceDossierPalette.divider)
-                                .frame(height: selected ? 2 : 1)
-                        }
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(selected ? SeveranceDossierPalette.titleBarEdge : SeveranceDossierPalette.divider)
-                                .frame(width: 1)
-                        }
-                        .overlay(alignment: .trailing) {
-                            Rectangle()
-                                .fill(selected ? SeveranceDossierPalette.titleBarEdge : SeveranceDossierPalette.divider)
-                                .frame(width: 1)
-                        }
-                        .overlay(alignment: .bottom) {
-                            if !selected {
-                                Rectangle()
-                                    .fill(SeveranceDossierPalette.titleBarEdge)
-                                    .frame(height: 1)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, 12)
-        .background(alignment: .bottom) {
-            VStack(spacing: 0) {
-                SeveranceDossierPalette.tabRail
-                Rectangle()
-                    .fill(SeveranceDossierPalette.titleBarEdge)
-                    .frame(height: 1)
-            }
-        }
-    }
-}
-
-/// Compact Retro-OS uppercase section header with full-width hairline divider inside dossier panes.
-struct SeveranceDossierSectionHeader: View {
-    let title: String
-    var detail: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text(title.uppercased())
-                    .font(SeveranceFace.font(14.5))
-                    .tracking(1.0)
-                    .foregroundStyle(SeveranceDossierPalette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let detail {
-                    Text(detail.uppercased())
-                        .font(SeveranceFace.font(12.5))
-                        .tracking(0.8)
-                        .foregroundStyle(SeveranceDossierPalette.secondary)
-                }
-            }
-            Rectangle()
-                .fill(SeveranceDossierPalette.divider)
-                .frame(height: 1)
-        }
-    }
-}
-
-/// Square-bordered Retro-OS footer bar with glowing live status indicator and right-aligned action buttons.
-struct SeveranceDossierFooter<Actions: View>: View {
-    let status: String
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Rectangle()
-                .fill(SeveranceDossierPalette.ink)
-                .frame(width: 8, height: 8)
-                .shadow(color: SeveranceDossierPalette.halo.opacity(0.8), radius: 3)
-                .accessibilityHidden(true)
-            Text(status.uppercased())
-                .font(SeveranceFace.font(12.5))
-                .tracking(0.85)
-                .foregroundStyle(SeveranceDossierPalette.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 10)
-            actions()
-        }
-        .padding(.leading, 24)
-        .padding(.trailing, 28)
-        .frame(height: 52)
-        .background(SeveranceDossierPalette.footer)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(SeveranceDossierPalette.divider)
-                .frame(height: 1)
-        }
-    }
-}
-
-/// Crisp Retro-OS square action key used in dossier banners and footers.
-struct SeveranceDossierActionButton: View {
-    let title: String
-    var icon: WorkspaceIcon? = nil
-    var primary: Bool = false
-    let iconStyle: WorkspaceLook.IconStyle
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                if let icon {
-                    CapsaGlyph(icon: icon, style: iconStyle, size: 14)
-                }
-                Text(title.uppercased())
-                    .font(SeveranceFace.font(12.5))
-                    .tracking(0.8)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(primary ? SeveranceDossierPalette.body : (hovered ? SeveranceDossierPalette.focus : SeveranceDossierPalette.ink))
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .background(
-                primary
-                    ? (hovered ? SeveranceDossierPalette.focus : SeveranceDossierPalette.ink)
-                    : (hovered ? SeveranceDossierPalette.controlHover : SeveranceDossierPalette.controlFill)
-            )
-            .overlay(
-                Rectangle().strokeBorder(
-                    primary || hovered ? SeveranceDossierPalette.ink : SeveranceDossierPalette.titleBarEdge,
-                    lineWidth: 1.1
-                )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
     }
 }

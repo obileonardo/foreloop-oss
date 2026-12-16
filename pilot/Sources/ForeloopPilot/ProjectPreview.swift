@@ -180,83 +180,75 @@ struct ProjectPreviewPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Gap.close) {
                 if let page = preview.page {
-                    Button("Back") { preview.selected = nil; page.goBack() }
+                    WorkspaceButton("Back", role: .quiet) { preview.selected = nil; page.goBack() }
                         .disabled(!page.canGoBack)
                 }
-                TextField("localhost:3000", text: $preview.address)
-                    .textFieldStyle(.plain).focused($editing)
-                    .accessibilityLabel("Local server address")
-                    .font(.system(size: 12, design: .monospaced))
-                    .padding(.horizontal, 8).frame(height: 28)
-                    .background(style.terminal)
-                    .overlay { Rectangle().strokeBorder(editing ? style.focus : style.border) }
+                WorkspaceField("localhost:3000", text: $preview.address, name: "Local server address")
+                    .focused($editing)
                     .onSubmit { preview.open() }
-                Button("Open", action: preview.open)
+                WorkspaceButton("Open", spoken: "Open local preview", action: preview.open)
                     .disabled(preview.address.isEmpty)
-                    .accessibilityLabel("Open local preview")
                 if let page = preview.page {
-                    WorkspaceIconButton(icon: .refresh, label: "Reload preview", style: style, size: 26) {
+                    WorkspaceIconButton(icon: .refresh, label: "Reload preview") {
                         preview.selected = nil
                         page.reload()
                     }
                 }
-                WorkspaceIconButton(icon: .close, label: "Close project preview", style: style, size: 26, action: close)
+                WorkspaceIconButton(icon: .close, label: "Close project preview", action: close)
             }
-            .padding(.horizontal, 10).frame(height: 44)
-            SurfaceRule(style: style)
+            .padding(.horizontal, Gap.inside).frame(height: Height.header)
+            WorkspaceRule(.frame)
             if let message = preview.message {
-                Text(message).foregroundStyle(style.alert).padding(10)
+                SheetNote(message, alert: true).padding(Gap.inside)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ZStack {
                 if let shot = preview.checkpoints.first(where: { $0.id == preview.selected }) {
                     Image(nsImage: shot.image).resizable().scaledToFit()
-                        .accessibilityLabel("Preview snapshot of \(shot.path)")
+                        .accessibilityLabel(InterfaceLanguage.format("Preview snapshot of %@", shot.path))
                 } else if let page = preview.page {
                     LocalPage(page: page).id(ObjectIdentifier(page))
                 } else if !preview.loading {
-                    VStack(spacing: 8) {
-                        Text(preview.project.name).font(style.uiFont(size: 16, weight: .semibold)).lineLimit(2)
-                        Text("Open this project’s running local server.").foregroundStyle(style.secondary)
-                    }.multilineTextAlignment(.center).padding()
+                    WorkspaceEmpty(icon: .externalLink, title: preview.project.name, message: "Open this project’s running local server.") { EmptyView() }
+                        .padding(style.gaps.group)
                 }
                 if preview.loading && preview.selected == nil {
-                    ProgressView().controlSize(.small).accessibilityLabel("Loading preview")
+                    WorkspaceProgress(label: "Loading preview")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(style.terminal)
             if preview.page != nil {
-                SurfaceRule(style: style)
-                HStack(spacing: 10) {
+                WorkspaceRule(.frame)
+                HStack(spacing: Gap.inside) {
                     if !preview.checkpoints.isEmpty {
-                        Menu {
-                            Button("Live page") { preview.selected = nil }
-                            ForEach(preview.checkpoints) { shot in
-                                Button("\(shot.time.formatted(date: .omitted, time: .standard))   \(shot.path)") {
-                                    preview.selected = shot.id
+                        WorkspaceMenuButton("Snapshots", help: InterfaceLanguage.text("The last five captures are held in memory while this preview is open."), size: .small) {
+                            [PickerMenuItem(title: InterfaceLanguage.text("Live page"), selected: preview.selected == nil) { preview.selected = nil }]
+                                + preview.checkpoints.map { shot in
+                                    PickerMenuItem(title: "\(shot.time.formatted(date: .omitted, time: .standard))   \(shot.path)", selected: preview.selected == shot.id) {
+                                        preview.selected = shot.id
+                                    }
                                 }
-                            }
-                        } label: { Text(preview.selected == nil ? "Live page" : "Snapshots") }
-                        .fixedSize()
-                        .help("The last five captures are held in memory while this preview is open.")
+                        } label: {
+                            Text(verbatim: InterfaceLanguage.text(preview.selected == nil ? "Live page" : "Snapshots"))
+                        }
                     }
                     Spacer(minLength: 0)
                     if preview.selected != nil {
-                        Button("Return to Live") { preview.selected = nil }
+                        WorkspaceButton("Return to Live", size: .small) { preview.selected = nil }
                     } else {
-                        Button("Capture", action: preview.snapshot)
+                        WorkspaceButton("Capture", size: .small, action: preview.snapshot)
                             .disabled(preview.loading || preview.capturing || preview.message != nil)
-                            .help("Keep a temporary snapshot in this project preview.")
+                            .workspaceHelp("Keep a temporary snapshot in this project preview.")
                     }
                 }
-                .padding(.horizontal, 12).frame(height: 38)
+                .padding(.horizontal, Gap.inside).frame(height: Height.bar)
             }
         }
-        .font(style.uiFont(size: 12)).foregroundStyle(style.ink)
-        .quietButton(style).background(style.sidebar)
+        .font(style.uiFont(.text)).foregroundStyle(style.ink)
+        .background(style.sidebar)
         .onAppear { if preview.page == nil { editing = true } }
     }
 }

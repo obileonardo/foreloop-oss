@@ -232,6 +232,7 @@ public struct AttentionRelay: Equatable, Sendable {
     public func remove() {
         _ = take()
         _ = takeWorkers()
+        _ = takeConversations()
         _ = folder.withUnsafeFileSystemRepresentation { path in path.map { rmdir($0) } }
     }
 
@@ -274,7 +275,7 @@ public enum GrokAttentionHook {
 
     public static func contents() throws -> Data {
         let hook: [String: Any] = ["type": "command", "command": command, "timeout": 5]
-        let events = ["Notification", "Stop", "SubagentStart", "SubagentStop"]
+        let events = ["SessionStart", "Notification", "Stop", "SubagentStart", "SubagentStop"]
         let file: [String: Any] = ["hooks": Dictionary(uniqueKeysWithValues: events.map { ($0, [["hooks": [hook]]]) })]
         return try JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys])
     }
@@ -291,6 +292,18 @@ public enum GrokAttentionHook {
         try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         return true
+    }
+
+    /// Whether the person has Grok's windows share one background service, with `features.shared_daemon` or
+    /// `cli.use_leader` (both off by default). It runs every window's hooks in the environment of the window that
+    /// started it, so an event can't be tied to the pane it came from.
+    package static func sharesService(beside hooks: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        if let value = environment["GROK_SHARED_DAEMON"]?.lowercased(), ["1", "true"].contains(value) { return true }
+        let config = hooks.deletingLastPathComponent().appendingPathComponent("config.toml")
+        guard let text = try? String(contentsOf: config, encoding: .utf8) else { return false }
+        return text.split(separator: "\n").contains { line in
+            line.prefix { $0 != "#" }.firstMatch(of: /(^|[\s{,.])(shared_daemon|use_leader)\s*=\s*true/) != nil
+        }
     }
 
     /// Removes the file when attention alerts are turned off. Only Foreloop's own file is touched.

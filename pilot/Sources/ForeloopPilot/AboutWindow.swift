@@ -1,4 +1,5 @@
 import AppKit
+import ForeloopCore
 import SwiftUI
 
 /// Foreloop's About window (D-059), as logo round two's presentation draws it (taste-board/themes/studies/logo-r2,
@@ -22,7 +23,7 @@ struct AboutForeloopView: View {
         let info = Bundle.main.infoDictionary ?? [:]
         let short = info["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = info["CFBundleVersion"] as? String
-        return "Version \(short)" + (build.map { " (\($0))" } ?? "")
+        return InterfaceLanguage.format("Version %@", short) + (build.map { " (\($0))" } ?? "")
     }
 
     var body: some View {
@@ -50,9 +51,9 @@ struct AboutForeloopView: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .frame(height: 17.5)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
-            Text("A Mac terminal for you and your agents.")
+                .padding(.top, Gap.inside)
+                .padding(.bottom, Gap.tight)
+            Text(verbatim: InterfaceLanguage.text("A Mac terminal for you and your agents."))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .frame(height: 20)
@@ -70,7 +71,7 @@ struct AboutForeloopCommand: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("About \(BuildVariant.appName)") { openWindow(id: AboutForeloopView.windowID) }
+        Button(InterfaceLanguage.format("About %@", BuildVariant.appName)) { openWindow(id: AboutForeloopView.windowID) }
     }
 }
 

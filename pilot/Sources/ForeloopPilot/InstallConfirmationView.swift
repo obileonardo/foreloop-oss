@@ -13,91 +13,51 @@ struct InstallConfirmationView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 14) {
-                AgentMarkTile(spaceID: plan.spaceID ?? SpaceBar.permanentID, style: style, size: 40)
-                VStack(alignment: .leading, spacing: 3) {
-                    SurfaceTitle("Install \(plan.platform)?", style: style)
-                    Text("Nothing runs until you choose Install.")
-                        .surfaceSubtitle(style)
-                }
-                Spacer(minLength: 0)
+        WorkspaceDialog(title: InterfaceLanguage.format("Install %@?", plan.platform), icon: .download, width: style.grid.form) {
+            HStack(spacing: Gap.inside) {
+                AgentMarkTile(spaceID: plan.spaceID ?? SpaceBar.permanentID, style: style, size: Height.header)
+                SheetNote("Nothing runs until you choose Install.")
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 26)
-            .padding(.bottom, 20)
-
-            VStack(alignment: .leading, spacing: 9) {
-                Text("Command").font(style.uiFont(size: 11.5, weight: .medium)).foregroundStyle(style.secondary)
-                Text(plan.command)
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(style.consoleReadout, in: .rect(cornerRadius: style.controlRadius))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(style.border, lineWidth: 1)
-                    }
-                    .accessibilityLabel("Command: \(plan.command)")
+            VStack(alignment: .leading, spacing: Gap.close) {
+                FieldLabel("Command")
+                SheetText(text: plan.command, inset: true)
+                    .accessibilityLabel(InterfaceLanguage.spoken(InterfaceLanguage.text("Command"), about: plan.command))
             }
-            .padding(.horizontal, 26)
-
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 10) {
+            // The names share one column, as wide as the longest of them in the person's language.
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Gap.inside, verticalSpacing: Gap.close) {
                 if let source = plan.source {
-                    GridRow {
-                        label("From")
-                        HStack(spacing: 10) {
-                            Text(source)
+                    fact("From") {
+                        HStack(alignment: .firstTextBaseline, spacing: Gap.inside) {
+                            Text(verbatim: InterfaceLanguage.text(source)).fixedSize(horizontal: false, vertical: true)
                             if let guide = plan.guide {
-                                AgentActionButton(title: "Install Guide", icon: .externalLink, kind: .quiet, style: style,
-                                                  accessibilityLabel: "Open the \(plan.platform) install guide") {
-                                    model.openTerminalLink(.browser(guide))
-                                }
-                                .help(guide.absoluteString)
+                                WorkspaceButton("Install Guide", icon: .externalLink, role: .quiet, size: .small) { model.openTerminalLink(.browser(guide)) }
+                                    .controls(about: plan.platform)
+                                    .help(guide.absoluteString)
                             }
                         }
                     }
                 }
-                if let binary = plan.binary {
-                    GridRow {
-                        label("Provides")
-                        Text("The \(Text(binary).font(.system(size: 12, design: .monospaced))) command")
-                    }
-                }
-                GridRow {
-                    label("Runs in")
-                    Text("\(spaceName)’s terminal in Foreloop, where you can watch it and stop it")
+                if let binary = plan.binary { fact("Provides") { Text(verbatim: binary).font(style.monoFont(.text)) } }
+                fact("Runs in") {
+                    Text(verbatim: InterfaceLanguage.format("%@’s terminal in Foreloop, where you can watch it and stop it", spaceName))
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .font(style.uiFont(size: 12.5))
-            .padding(.horizontal, 26)
-            .padding(.top, 20)
-            .padding(.bottom, 24)
-
-            SurfaceRule(style: style)
-            HStack(spacing: 12) {
-                Spacer()
-                AgentActionButton(title: "Cancel", style: style, action: model.cancelInstall)
-                    .keyboardShortcut(.cancelAction)
-                AgentActionButton(title: "Install", icon: .download, kind: .primary, style: style,
-                                  accessibilityLabel: "Install \(plan.platform)", action: model.approveInstall)
-            }
-            .padding(.horizontal, 26)
-            .frame(height: 60)
+            .font(style.uiFont(.text))
+        } answers: {
+            WorkspaceButton("Cancel", action: model.cancelInstall)
+                .keyboardShortcut(.cancelAction)
+            WorkspaceButton("Install", icon: .download, role: .primary, action: model.approveInstall).controls(about: plan.platform)
         }
-        .foregroundStyle(style.ink)
-        .background(style.onCRT ? SeveranceDossierPalette.body : style.chrome == .controlPanel ? Color(hex: style.panelTones.panel) : style.sidebar)
+        .background(style.sheetGround)
         .onExitCommand(perform: model.cancelInstall)
     }
 
-    private func label(_ text: String) -> some View {
-        Text(text)
-            .font(style.uiFont(size: 11.5, weight: .medium))
-            .foregroundStyle(style.secondary)
-            .gridColumnAlignment(.trailing)
+    private func fact(_ name: String, @ViewBuilder _ value: () -> some View) -> some View {
+        GridRow {
+            FieldLabel(name).fixedSize()
+            value()
+        }
     }
 }
 
@@ -124,85 +84,66 @@ struct MissingCLICard: View {
         let definition = space.definition
         let plan = model.installPlan(for: space.id)
         let guide = CLIInstallPlan.guide(for: space.id)
-        let actions = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                              : AnyLayout(HStackLayout(spacing: 8))
-        return VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            HStack(alignment: .center, spacing: 12) {
+        let actions = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: Gap.close))
+                              : AnyLayout(HStackLayout(spacing: Gap.close))
+        return VStack(alignment: .leading, spacing: compact ? Gap.inside : style.gaps.group) {
+            HStack(alignment: .center, spacing: Gap.inside) {
                 AgentMarkTile(spaceID: space.id, style: style, size: 38)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(definition.cliName) isn’t installed")
-                        .font(style.uiFont(size: 14, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: Gap.hair) {
+                    SectionTitle(InterfaceLanguage.format("%@ isn’t installed", definition.cliName))
                     if !definition.summary.isEmpty {
-                        Text(definition.summary)
-                            .font(style.uiFont(size: 12))
+                        Text(verbatim: InterfaceLanguage.text(definition.summary))
+                            .font(style.uiFont(.text))
                             .foregroundStyle(style.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            Text(plan?.command ?? definition.installHint)
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(style.ink)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(style.shell, in: .rect(cornerRadius: style.controlRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: style.controlRadius).strokeBorder(style.border, lineWidth: 1)
-                }
-                .accessibilityLabel("Install command: \(plan?.command ?? definition.installHint)")
+            SheetText(text: plan?.command ?? definition.installHint, inset: true)
+                .accessibilityLabel(InterfaceLanguage.spoken(InterfaceLanguage.text("Install command"), about: plan?.command ?? definition.installHint))
             if let notice = model.installNotices[space.id] {
-                Text(notice)
-                    .font(style.uiFont(size: 12))
-                    .foregroundStyle(style.alert)
-                    .fixedSize(horizontal: false, vertical: true)
+                SheetNote(notice, alert: true)
             }
             actions {
                 if model.installingSpaceIDs.contains(space.id) {
-                    ProgressView().controlSize(.small)
-                    Text("Installing").font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
+                    WorkspaceProgress(label: "Installing")
                 } else if plan != nil {
-                    AgentActionButton(title: "Install…", icon: .download, kind: .primary, style: style,
-                                      accessibilityLabel: "Install \(definition.cliName)") {
+                    WorkspaceButton("Install…", icon: .download, role: .primary) {
                         model.requestInstall(spaceID: space.id)
                     }
                 }
                 if let guide {
-                    AgentActionButton(title: "Install Guide", icon: .externalLink, style: style,
-                                      accessibilityLabel: "Open the \(definition.cliName) install guide") {
+                    WorkspaceButton("Install Guide", icon: .externalLink) {
                         model.openTerminalLink(.browser(guide))
                     }
                 }
-                if !compact { Spacer(minLength: 8) }
+                if !compact { Spacer(minLength: Gap.close) }
                 if space.id != SpaceBar.permanentID {
-                    AgentActionButton(title: "Remove from Bar", kind: .quiet, style: style,
-                                      accessibilityLabel: "Remove \(definition.name) from the bar") {
+                    WorkspaceButton("Remove from Bar", role: .quiet) {
                         model.removeSpace(id: space.id)
                     }
                 }
             }
         }
         .foregroundStyle(style.ink)
-        .padding(compact ? 12 : 18)
+        .padding(compact ? Gap.inside : style.gaps.group)
         .frame(maxWidth: 540, alignment: .leading)
         .background {
             if style.chrome != .pilotHUD {
                 RoundedRectangle(cornerRadius: style.chrome == .controlPanel ? style.workstationRadius : style.modalRadius)
                     .fill(style.chrome == .controlPanel ? style.panelFill : style.consoleReadout)
-                    .strokeBorder(style.chrome == .controlPanel ? style.panelHairline : style.border, lineWidth: 1)
+                    .strokeBorder(style.chrome == .controlPanel ? style.panelHairline : style.border, lineWidth: LineWeight.rule)
             }
         }
         .modifier(PilotRegisterCard(style: style, selected: true))
         .overlay {
             if style.chrome == .controlPanel {
                 CornerBrackets(arm: 10)
-                    .stroke(style.bracket, lineWidth: 1.25)
-                    .padding(0.625)
+                    .stroke(style.bracket, lineWidth: LineWeight.rule)
+                    .padding(LineWeight.rule)
                     .allowsHitTesting(false)
             }
         }
-        .padding(12)
+        .padding(Gap.inside)
     }
 }

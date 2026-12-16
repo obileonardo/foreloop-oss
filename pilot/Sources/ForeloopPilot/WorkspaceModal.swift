@@ -1,5 +1,18 @@
 import AppKit
+import ForeloopCore
 import SwiftUI
+
+private struct ModalAvailableSizeKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+    /// Available space for a hanging modal sheet when drawn outside Severance's tube.
+    var modalAvailableSize: CGSize? {
+        get { self[ModalAvailableSizeKey.self] }
+        set { self[ModalAvailableSizeKey.self] = newValue }
+    }
+}
 
 /// Foreloop draws its dialogs in the owning window. Severance displays them inside the tube (#121).
 /// Other layouts hang the sheet below the title bar with their own frame and dimming treatment (D-036).
@@ -7,12 +20,17 @@ struct WorkspaceModal<Content: View>: View {
     let style: WorkspaceStyle
     var topInset: CGFloat = 0
     var severanceChrome = SeveranceModalChrome()
+    /// False for what opens from the keyboard many times a day.
+    var moves = true
+    /// Confirmations centre in every layout rather than hanging from the top.
+    var centered = false
     @ViewBuilder let content: Content
 
     var body: some View {
         if style.onCRT {
             SeveranceProgramPage {
                 content.modalFrame(style, severanceChrome: severanceChrome)
+                    .arrives(.window, moves: moves)
                     .background(ModalMarker())
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
@@ -23,24 +41,32 @@ struct WorkspaceModal<Content: View>: View {
     }
 
     private var hangingSheet: some View {
-        ZStack(alignment: style.chrome == .pilotHUD ? .center : .top) {
-            Rectangle()
-                .fill(style.chrome == .pilotHUD ? PilotMetrics.scrim(style) : Color.black.opacity(style.isDark ? 0.42 : 0.2))
-                .contentShape(Rectangle())
-                .onTapGesture {}
-                .accessibilityHidden(true)
-            content
-                // A sheet window had its own background behind any pane that draws none; the modal's frame brings
-                // the layout's, so the terminal never shows through.
-                .modalFrame(style)
-                .background(ModalMarker())
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .padding(.top, topInset + 10)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+        GeometryReader { geometry in
+            let available = CGSize(
+                width: max(320, geometry.size.width - style.gaps.group * 2),
+                height: max(200, geometry.size.height - topInset - Gap.inside - style.gaps.group)
+            )
+            ZStack(alignment: centered || style.chrome == .pilotHUD ? .center : .top) {
+                Rectangle()
+                    .fill(style.chrome == .pilotHUD ? PilotMetrics.scrim(style) : Color.black.opacity(style.isDark ? Light.mid : Light.low))
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+                content
+                    .environment(\.modalAvailableSize, available)
+                    // A sheet window had its own background behind any pane that draws none; the modal's frame brings
+                    // the layout's, so the terminal never shows through.
+                    .modalFrame(style)
+                    .arrives(.window, moves: moves)
+                    .background(ModalMarker())
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .padding(.top, topInset + Gap.inside)
+                    .padding(.horizontal, style.gaps.group)
+                    .padding(.bottom, style.gaps.group)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

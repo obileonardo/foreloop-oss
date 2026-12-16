@@ -1,3 +1,4 @@
+import ForeloopCore
 import SwiftUI
 
 /// A question Foreloop asks before an action, drawn in the layout's dress instead of a system alert (#30).
@@ -16,8 +17,8 @@ struct WorkspaceConfirmation: Identifiable {
     var cancel: () -> Void = {}
 }
 
-/// A confirmation's sheet: its title, what will happen, and Cancel beside the action. It takes the layout's dress
-/// through `surfaceChrome`, like every other sheet. Escape always cancels; Return presses the filled button.
+/// A question with two answers, in every layout: what will happen, then Cancel on the left and the action on the
+/// right. Escape always cancels. Return presses the action, or Cancel when the action can't be undone.
 struct ConfirmationSheet: View {
     let title: String
     let message: String
@@ -29,73 +30,121 @@ struct ConfirmationSheet: View {
     let style: WorkspaceStyle
     let onConfirm: () -> Void
     let onCancel: () -> Void
+    @Environment(\.severanceProgramSize) private var programSize
+    @Environment(\.modalAvailableSize) private var modalSize
 
-    var body: some View {
-        switch style.chrome {
-        case .siloRegister: SiloConfirmation(sheet: self)
-        case .pilotHUD:
-            PilotConfirmationSheet(title: title, message: message, confirmTitle: confirmTitle, cancelTitle: cancelTitle, returnCancels: returnCancels,
-                                   field: field, rememberPaste: rememberPaste, style: style, onConfirm: onConfirm, onCancel: onCancel)
-        case .severanceHousing: SeveranceConfirmation(sheet: self)
-        case .controlPanel: workstation
+    private var availableSize: CGSize? { programSize ?? modalSize }
+
+    private var bodyContent: some View {
+        VStack(alignment: .leading, spacing: style.gaps.group) {
+            Text(verbatim: message)
+                .font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text)).foregroundStyle(style.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let field {
+                WorkspaceField(field.prompt, text: field.text).onSubmit(onConfirm)
+            }
+            if let rememberPaste { RememberPasteToggle(isOn: rememberPaste) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, style.gaps.section).padding(.vertical, style.gaps.group)
+    }
+
+    private func dialogStack(scrolling: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            head
+            if scrolling {
+                WorkspaceScroll { bodyContent }
+                WorkspaceRule(.quiet)
+            } else {
+                bodyContent.fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: Gap.close) {
+                if style.onCRT {
+                    // The show's lit bar runs into the answers (`sev-sheets-show-confirm-list`).
+                    Rectangle().fill(style.primaryFill).frame(height: Height.mark).frame(maxWidth: .infinity)
+                        .padding(.trailing, Gap.tight).accessibilityHidden(true)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                WorkspaceButton(cancelTitle, size: .large, action: onCancel)
+                    .keyboardShortcut(returnCancels ? .defaultAction : .cancelAction)
+                WorkspaceButton(confirmTitle, role: returnCancels ? .destructive : .primary, size: .large, action: onConfirm)
+                    .keyboardShortcut(returnCancels ? nil : .defaultAction)
+            }
+            .padding(.horizontal, style.gaps.section).padding(.top, Gap.tight).padding(.bottom, style.gaps.section)
         }
     }
 
-    private var workstation: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                SurfaceTitle(title, style: style, size: 15, icon: .approval)
-                Text(message)
-                    .surfaceSubtitle(style)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 18)
-            if let field {
-                TextField(field.prompt, text: field.text)
-                    .workspaceField(style)
-                    .onSubmit(onConfirm)
-                    .padding(.horizontal, 22).padding(.bottom, 16)
-            }
-            if let rememberPaste {
-                RememberPasteToggle(isOn: rememberPaste, style: style)
-                    .padding(.horizontal, 22).padding(.bottom, 16)
-            }
-            SurfaceRule(style: style)
-            HStack(spacing: 10) {
-                WorkstationConfirmationKey(title: cancelTitle, isDefault: returnCancels, cancels: true,
-                                            style: style, action: onCancel)
-                WorkstationConfirmationKey(title: confirmTitle, isDefault: !returnCancels, cancels: false,
-                                            style: style, action: onConfirm)
-            }
-            .padding(.horizontal, 22).padding(.vertical, 14)
-            .background {
-                // Escape cancels wherever focus is, even while Return belongs to Cancel: a key equivalent, not a key
-                // press that needs a first responder. Not seen, not read, not in the Tab order.
-                if returnCancels {
-                    Button(cancelTitle, action: onCancel)
-                        .keyboardShortcut(.cancelAction)
-                        .opacity(0)
-                        .frame(width: 0, height: 0)
-                        .focusable(false)
-                        .accessibilityHidden(true)
+    var body: some View {
+        Group {
+            if let maxHeight = availableSize?.height {
+                MaxHeightLayout(maxHeight: maxHeight) {
+                    ViewThatFits(in: .vertical) {
+                        dialogStack(scrolling: false)
+                        dialogStack(scrolling: true)
+                    }
                 }
+            } else {
+                dialogStack(scrolling: false)
             }
         }
-        .frame(width: 440, alignment: .leading)
+        .frame(width: min(style.onCRT ? 560 : 480, max(320, (availableSize?.width ?? 900) - Gap.inside)))
         .foregroundStyle(style.ink)
-        .background(style.drawingSurface)
+        .environment(\.workspaceStyle, style)
+        .background {
+            // Escape cancels wherever focus is, even while Return belongs to Cancel: a key equivalent, not a key
+            // press that needs a first responder. Not seen, not read, not in the Tab order.
+            if returnCancels {
+                Button(cancelTitle, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.plain).opacity(0).frame(width: 0, height: 0)
+                    .focusable(false).accessibilityHidden(true)
+            }
+        }
         .onExitCommand(perform: onCancel)
+    }
+
+    private var icon: WorkspaceIcon { field != nil ? .pencil : returnCancels ? .approval : .shield }
+
+    /// Each layout asks in its own way: a named band over the drawing's hatch, the register's band, the tube's dossier,
+    /// and the cockpit's warning plate.
+    @ViewBuilder private var head: some View {
+        switch style.chrome {
+        case .severanceHousing:
+            PageTitle(title, icon: icon).padding(.horizontal, style.gaps.section).padding(.top, style.gaps.section)
+        case .pilotHUD where returnCancels:
+            PilotWarning(title: InterfaceLanguage.text(title), style: style)
+        default:
+            VStack(spacing: 0) {
+                WindowBar(title: InterfaceLanguage.text(title), icon: icon) { EmptyView() }
+                if returnCancels, style.chrome == .controlPanel { SectionHatch(color: style.alert).frame(height: Gap.tight) }
+            }
+        }
+    }
+}
+
+/// The hatch a drawing lays over what is about to be cut.
+struct SectionHatch: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { context, size in
+            var lines = Path()
+            for x in stride(from: -size.height, to: size.width, by: 6) {
+                lines.addLines([CGPoint(x: x, y: size.height), CGPoint(x: x + size.height, y: 0)])
+            }
+            context.stroke(lines, with: .color(color), lineWidth: LineWeight.frame)
+        }
+        .accessibilityHidden(true)
     }
 }
 
 struct RememberPasteToggle: View {
     @Binding var isOn: Bool
-    let style: WorkspaceStyle
 
     var body: some View {
         Toggle(InterfaceLanguage.text("Remember this paste for 24 hours"), isOn: $isOn)
-            .toggleStyle(WorkspaceToggleStyle(style: style))
-            .help("Matches the same text in this terminal pane and working directory until it expires or the pane closes.")
+            .help(InterfaceLanguage.text("Matches the same text in this terminal pane and working directory until it expires or the pane closes."))
     }
 }
 

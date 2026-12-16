@@ -15,12 +15,13 @@ struct RoadsterPortraitArt: View {
             let side = min(size.width, size.height)
             guard side > 0 else { return }
             let paints = Paints(black: style.terminal, white: style.ink,
-                                accent: portrait.tint.map(Color.init(hex:)) ?? style.focus)
+                                accent: portrait.tint == nil ? style.focus : portrait.pigment(style),
+                                tinted: portrait.tint != nil)
             context.translateBy(x: size.width / 2, y: size.height / 2)
             // Keep a two-unit gutter beyond the 100-unit drawing for the chin and brim at full tilt.
             context.scaleBy(x: side / 104, y: side / 104)
             let pen = Pen(context: context, paints: paints, detail: side >= 47,
-                          eyes: portrait.eyes, open: max(0.06, min(1, openness)))
+                          mood: portrait.eyes.mood, open: max(0.06, min(1, openness)), glance: Double(yaw) * 3)
             if variant < 3 {
                 let pose = Pose(yaw: yaw, pitch: pitch)
                 let head = Driver(pen: pen, pose: pose, person: portrait.person ?? .wave,
@@ -44,8 +45,10 @@ private struct Paints {
     private let ground: V
     private let value: V
     private let dye: V
+    private let wash: Double
 
-    init(black: Color, white: Color, accent: Color) {
+    init(black: Color, white: Color, accent: Color, tinted: Bool) {
+        wash = tinted ? 0.6 : 0
         self.black = black
         self.white = white
         self.accent = accent
@@ -61,7 +64,8 @@ private struct Paints {
     }
 
     func tone(_ light: Double, _ tint: Double = 0) -> Color {
-        let v = ground + value * light + dye * tint
+        // A chosen colour takes most of the light's whiteness, or every colour ends up as the same grey.
+        let v = ground + value * (light * (1 - wash)) + dye * (tint + light * wash)
         return Color(red: min(1, v.x), green: min(1, v.y), blue: min(1, v.z))
     }
 }
@@ -71,8 +75,9 @@ private struct Pen {
     var context: GraphicsContext
     let paints: Paints
     let detail: Bool
-    let eyes: AgentProfile.Portrait.Eyes
+    let mood: PortraitMood
     let open: Double
+    let glance: Double
 
     func path(_ points: [Point]) -> Path {
         Path { p in
@@ -119,17 +124,19 @@ private struct Pen {
         disk(0, 0, 6.5, c.tone(0.12, 0.34))
         var lens = self
         lens.context.scaleBy(x: 1, y: open)
-        switch eyes {
-        case .loops:
-            lens.disk(0, 0, 5.5, c.tone(0.35, 0.85))
-            lens.disk(0, 0, 3.4, c.black)
-            lens.disk(0, 0, 1.7, c.white)
-        case .dots:
-            lens.disk(0, 0, 4, c.white)
-        case .arcs:
-            lens.line([(-5, 1), (-2, -2), (2, -2), (5, 1)], c.white, 2.5)
-        case .bars:
-            for x in [-3.5, 0, 3.5] { lens.line([(x, -3.6), (x, 3.6)], c.white, 2) }
+        if mood.shut {
+            lens.line([(-5.6, 2.6), (-3.4, -1.6), (0, -3.2), (3.4, -1.6), (5.6, 2.6)], c.white, detail ? 2.5 : 3.6)
+        } else if mood.lids > 1 {
+            lens.disk(0, 0, 6, c.white)
+            lens.disk(0, 0, 3.9, c.black)
+            lens.disk(0, 0, 1.8, c.white)
+        } else if mood.frown > 0 {
+            // Two shutter blades leave a slot, its inner end lower.
+            lens.fill([(-6, 2.2), (6, -1.2), (6, 1.6), (-6, 5)], c.white)
+            lens.line([(-7.6, -1.4), (7.6, -5)], c.tone(0.5), 2.6)
+        } else {
+            lens.disk(0, 0.5, 4.4, c.white)
+            lens.disk(0, 0.5, 1.7, c.black)
         }
     }
 }
@@ -224,15 +231,33 @@ private struct Driver {
         return V(x, flat ? max(-32, section.y) : section.y, z)
     }
 
+    /// Hair rises off the forehead and falls behind the ears. A cap keeps one level rim.
+    private var hat: Bool { machine || person == .cap || person == .beanie }
+
     /// Model the hair or helmet shell as a second loft, with a different rim for every head.
     private func crown(_ section: Section, _ a: Double) -> V {
         var p = point(section, a, shell: true)
         let edge = min(1, max(0, (section.y + 44) / 32))
         let side = 1 - max(0, cos(a))
+        if !hat {
+            let front = max(0, cos(a)), low = edge * edge
+            let (rise, fall): (Double, Double) = switch person {
+            case .wave: (15 + 5 * sin(a), 14)
+            case .curls: (13, 20)
+            case .crop: (16, 4)
+            case .bob: (12, 6)
+            case .bun: (15, 4)
+            default: (15, 10)
+            }
+            p.y += low * (fall * (1 - front) - rise * front)
+            // Close to the skull at the temples, with its height on top.
+            p.x *= 1 - 0.05 * low
+            p.y -= (1 - edge) * (person == .crop ? 0 : 3)
+        }
         switch person {
         case .wave:
-            p.x -= (1 - edge) * 13
-            p.y -= sin(a * 2) * 7 * edge
+            p.x -= (1 - edge) * (hat ? 13 : 9)
+            p.y -= sin(a * 2) * (hat ? 7 : 4) * edge
         case .curls:
             let scallop = cos(10 * a + 2 * edge) * min(1, edge * 3) * 4
             p.x += scallop * sin(a)
@@ -243,21 +268,21 @@ private struct Driver {
             p.z += pow(max(0, cos(a)), 3) * pow(edge, 5) * 12
             p.x *= 1 + pow(edge, 7) * 0.12
         case .crop:
-            p.y = max(-34, p.y)
-            p.y -= 5 * edge
+            p.y = max(hat ? -34 : -38, p.y)
+            if hat { p.y -= 5 * edge }
         case .bob:
             p.y += max(0, min(1, (side - 0.18) * 4)) * edge * 42
             p.x *= 1 + edge * 0.08
         case .bun:
-            p.y = max(-34, p.y) + edge * (4 - 12 * max(0, cos(a)))
+            p.y = max(-36, p.y) + (hat ? edge * (4 - 12 * max(0, cos(a))) : 0)
             p.x *= 0.96
         case .beanie:
             p.y += 3 * edge
             p.x *= 1.07
             p.z *= 1.05
         case .beard:
-            p.y -= 11 * edge + cos(3 * a) * 3
-            p.x += 6 * (1 - edge)
+            if hat { p.y -= 11 * edge + cos(3 * a) * 3 }
+            p.x += (hat ? 6 : 4) * (1 - edge)
         }
         return p
     }
@@ -274,8 +299,8 @@ private struct Driver {
         }
         if shell {
             let band = person == .beanie && p.y > -20
-            let stripe = machine && (abs(p.x) < 6 || person == .cap || person == .bob)
-            let base = machine ? 0.19 + 0.53 * key : 0.06 + 0.17 * key
+            let stripe = machine && (abs(p.x) < 6 || person == .cap)
+            let base = machine ? 0.19 + 0.53 * key : hat ? 0.10 + 0.24 * key : 0.13 + 0.26 * key
             return c.tone(base + 0.33 * rim + 0.32 * glint, stripe || band ? 0.58 : 0.05)
         }
         if machine && p.y >= -10 && p.y < 10 {
@@ -319,7 +344,7 @@ private struct Driver {
                 // Overlap adjacent facets by half a pixel to avoid antialiasing pinholes.
                 pen.context.stroke(tile, with: .color(paint), lineWidth: pen.detail ? 0.54 : 1.25)
                 pen.context.fill(tile, with: .color(paint))
-                if shell && section.y == -12 {
+                if shell && hat && section.y == -12 {
                     let rim = hologram ? c.tone(0.5, 0.7) : c.tone(0.12, 0.08)
                     pen.line([vertices[2], vertices[3]], rim, person == .cap || person == .beanie ? 2.3 : 0.75)
                 }
@@ -328,7 +353,7 @@ private struct Driver {
                     let wire = c.tone(0.65, 0.5).opacity(0.24 + 0.60 * (1 - n.z))
                     pen.context.stroke(tile, with: .color(wire), lineWidth: 0.4)
                 } else if !shell && (machine || center.x > 0) {
-                    pen.context.stroke(tile, with: .color(c.black.opacity(0.28)), lineWidth: 0.42)
+                    pen.context.stroke(tile, with: .color(c.black.opacity(Light.low)), lineWidth: 0.42)
                 }
             }
         }
@@ -337,15 +362,17 @@ private struct Driver {
     func draw() {
         if hologram && pen.detail {
             let base = Path(ellipseIn: CGRect(x: -27, y: 41, width: 54, height: 7))
-            pen.context.stroke(base, with: .color(c.accent.opacity(0.58)), lineWidth: 0.8)
+            pen.context.stroke(base, with: .color(c.accent.opacity(Light.half)), lineWidth: 0.8)
         }
         if person == .bun {
-            let p = pose.turn(V(0, -36, -7))
+            let p = pose.turn(V(0, -41, -5))
             let knot = pen.placed(p.x, p.y)
-            knot.disk(0, 0, 13, c.tone(0.30, 0.48))
-            knot.disk(0, 1, 11, c.tone(0.11, 0.21))
-            knot.line([(-8, -2), (-4, -7), (2, -8)], c.tone(0.46, 0.16), 1.7)
-            knot.line([(-12, 0), (12, 0)], c.accent, 3.7)
+            knot.disk(0, 0, 9.5, c.tone(0.42, 0.2))
+            knot.disk(0, 0.6, 8.2, c.tone(0.2, 0.08))
+            for lock in [-3.0, 0.5, 4] {
+                knot.line([(-7.4, lock), (-2, lock - 3), (3, lock - 3.6), (7, lock - 2)], c.tone(0.58, 0.16), 1.1)
+            }
+            knot.line([(-6, 7.4), (0, 9), (6, 7.4)], c.accent, 2.6)
         }
         for side in [-1.0, 1.0] { ear(side, near: false) }
         loft(face, shell: false)
@@ -356,14 +383,35 @@ private struct Driver {
                     Section(-23, width - 1, width - 1), Section(-18, width, width),
                     Section(-12, width, width + 2), Section(-11, width - 9, width - 10)]
         loft(hood, shell: true)
+        if person == .curls && !hat { curls(hood) }
         trim(hood)
         for side in [-1.0, 1.0] { ear(side, near: true) }
         if hologram && pen.detail {
             var raster = pen
             raster.context.blendMode = .sourceAtop
             for y in stride(from: -46.0, through: 42, by: 2.6) {
-                raster.line([(-46, y), (46, y)], c.black.opacity(0.36), 0.65)
+                raster.line([(-46, y), (46, y)], c.black.opacity(Light.mid), 0.65)
             }
+        }
+    }
+
+    /// Round locks over the crown and down past the ears, each lit from the same side as the head.
+    private func curls(_ hood: [Section]) {
+        var locks: [(V, Double)] = []
+        for (ring, count, phase) in [(1, 3, 0.0), (2, 8, 0.4), (4, 12, 0.1), (5, 12, 0.36)] {
+            for i in 0..<count {
+                let a = (Double(i) + phase) * 2 * .pi / Double(count)
+                let p = pose.turn(crown(hood[ring], a))
+                if p.z > -8 { locks.append((p, a)) }
+            }
+        }
+        for (p, _) in locks.sorted(by: { $0.0.z < $1.0.z }) {
+            let lock = pen.placed(p.x, p.y)
+            lock.disk(0, 0, 7.4, hologram ? c.tone(0.04, 0.2) : c.tone(0.05))
+            lock.disk(-0.3, -0.3, 6.4, hologram ? c.tone(0.1, 0.42) : c.tone(0.25, 0.04))
+            var ridge = Path()
+            ridge.addArc(center: .zero, radius: 3.9, startAngle: .degrees(165), endAngle: .degrees(325), clockwise: false)
+            lock.context.stroke(ridge, with: .color(hologram ? c.tone(0.4, 0.6) : c.tone(0.6, 0.1)), style: .init(lineWidth: 1.5, lineCap: .round))
         }
     }
 
@@ -388,6 +436,25 @@ private struct Driver {
         let bright = hologram ? c.tone(0.48, 0.8) : c.tone(0.74, 0.14)
         let dark = c.tone(0.04, 0.10)
         let accent = hologram ? c.tone(0.32, 0.72) : c.accent
+        if !hat {
+            guard person != .curls else { return }
+            // Combed locks from the hairline back over the crown, one of them in the agent's colour.
+            let sweep: Double = switch person {
+            case .wave: -0.95
+            case .beard: 0.7
+            default: 0
+            }
+            let count = pen.detail ? 9 : 5
+            for i in 0..<count {
+                let a = (Double(i) / Double(count - 1) - 0.5) * 2.6
+                let pull = person == .bun ? 0.5 : 1.0
+                let strand = [(5, a), (4, a * (0.9 + 0.1 * pull) + sweep * 0.25), (3, a * (0.75 + 0.25 * pull) + sweep * 0.55),
+                              (2, a * (0.6 + 0.4 * pull) + sweep * 0.8), (1, a * pull + sweep)]
+                seam(person == .crop ? Array(strand.prefix(3)) : strand, i == count / 3 ? accent : hologram ? c.tone(0.2, 0.6) : c.tone(0.5, 0.08),
+                     i == count / 3 ? 2.2 : 1.1)
+            }
+            return
+        }
         switch person {
         case .wave, .beard:
             let sweep: Double = person == .wave ? -1 : 1
@@ -431,7 +498,7 @@ private struct Driver {
         case .beanie:
             for i in -14...14 {
                 let a = Double(i) * 0.19
-                seam([(4, a), (5, a - 0.03)], dark.opacity(0.68), 1.4)
+                seam([(4, a), (5, a - 0.03)], dark.opacity(Light.strong), 1.4)
             }
         }
     }
@@ -495,9 +562,7 @@ private struct Driver {
                 p.fill([(-14, 23), (-9, 16), (-3, 15), (0, 16), (3, 15),
                         (9, 16), (14, 23), (5, 19), (-5, 19)], c.black)
             }
-            let smile: Double = person == .wave || person == .curls ? 17.8 : 20
-            p.fill([(-10, smile), (-3, 17.8), (0, 18.6), (3, 17.8), (10, 20), (1, 21)], c.black)
-            p.line([(-6, 21), (0, 23), (5, 22)], c.tone(0.58, 0.25), 1.5)
+            mouth(p, lit: person == .beard)
             if !hologram {
                 p.line([(0, -19), (0, -7), (4, -3), (4, 4), (8, 9), (8, 14), (15, 21)],
                        c.black, 2.4)
@@ -513,15 +578,35 @@ private struct Driver {
         }
     }
 
+    private func mouth(_ p: Pen, lit: Bool) {
+        let mood = pen.mood, line = lit ? c.tone(0.7, 0.2) : c.black
+        if mood.parted > 0.5 && mood.smile > 0.5 {
+            p.fill([(-11, 15.5), (-4, 18.5), (4, 18.5), (11, 15.5), (7, 23), (0, 26), (-7, 23)], c.black)
+            p.fill([(-9, 17), (-4, 19.3), (4, 19.3), (9, 17), (6, 20.8), (0, 22), (-6, 20.8)], c.white)
+        } else if mood.parted > 0.5 {
+            p.fill([(-4, 18.5), (0, 17), (4, 18.5), (4.6, 22), (0, 25), (-4.6, 22)], c.black)
+            p.line([(-3, 25), (0, 26.4), (3, 25)], c.tone(0.6, 0.2), 1.3)
+        } else if mood.frown > 0 {
+            p.line([(-9, 21), (0, 20), (9, 20.4)], line, pen.detail ? 2.4 : 3.6)
+        } else {
+            p.line([(-10, 18.6), (-4, 21), (4, 21.2), (10, 18)], line, pen.detail ? 2.4 : 3.6)
+            p.line([(-4, 23.4), (0, 24.2), (4, 23.2)], c.tone(0.58, 0.25), 1.3)
+        }
+    }
+
     private func humanEye(_ mount: Pen, _ side: Double) {
         var eye = mount
         eye.context.scaleBy(x: side, y: 1)
         let lit = hologram ? c.tone(0.74, 0.45) : c.white
-        let arch: Double = person == .wave || person == .bob ? -11 : -8
-        eye.fill([(-8, -6), (3, arch), (10, -7), (4, arch + 3), (-7, -3)], c.black)
+        let mood = pen.mood
+        let arch: Double = person == .wave || person == .bob ? -11 : -9
+        let lift = mood.brow * 3, drop = mood.frown * 5
+        // The x axis runs out from the nose, so the brow's first points are its inner end.
+        eye.fill([(-8, -6 - lift + drop), (3, arch - lift + drop * 0.4), (10, -8 - lift), (4, arch + 4 - lift + drop * 0.4),
+                  (-7, -2 - lift + drop)], c.black)
         if pen.detail {
-            eye.line([(-6, 5), (1, 6), (9, 3)], c.tone(0.04, 0.1).opacity(0.52), 1.1)
-            eye.line([(-3, 9), (7, 8), (11, 5)], lit.opacity(0.43), 1)
+            eye.line([(-6, 5), (1, 6), (9, 3)], c.tone(0.04, 0.1).opacity(Light.half), 1.1)
+            eye.line([(-3, 9), (7, 8), (11, 5)], lit.opacity(Light.mid), 1)
         }
         if person == .crop {
             let frame: [Point] = [(-10, -6), (10, -6), (12, -2), (8, 7), (-4, 7), (-10, 2), (-10, -6)]
@@ -529,23 +614,22 @@ private struct Driver {
             eye.line(frame, c.black, 2.5)
             eye.line([(-10, -5), (9, -5)], lit, 1.4)
         }
-        if pen.eyes == .arcs || pen.open < 0.2 {
-            eye.line([(-7, 1), (0, -2 * pen.open), (8, 0)], c.black, 2.8)
+        if mood.shut || pen.open < 0.2 {
+            let top = mood.shut ? -4.5 : -2 * pen.open
+            eye.line([(-8, 2), (-4, top * 0.7), (1, top), (5, top * 0.7), (9, 2)], c.black, pen.detail ? 2.8 : 3.8)
             return
         }
-        eye.context.scaleBy(x: 1, y: pen.open)
-        eye.fill([(-8, 1), (-3, -3), (4, -3), (9, -1), (3, 4), (-4, 3)], c.black)
-        eye.fill([(-6, 1), (-2, -1.6), (6, -1.6), (3, 2), (-3, 2)], lit)
-        if pen.eyes == .bars {
-            eye.line([(0, -2), (0, 3)], c.black, 3.2)
-        } else {
-            eye.disk(0, 0, 2.9, c.black)
-            if pen.eyes == .loops {
-                eye.disk(0, 0, 1.9, c.tone(0.12, 0.67))
-                eye.disk(0, 0, 1.1, c.black)
-            }
+        let wide = mood.lids > 1 ? 1.45 : pen.detail ? 1 : 1.2
+        eye.context.scaleBy(x: wide > 1.3 ? 1.1 : 1, y: pen.open * wide)
+        eye.fill([(-8, 1), (-3, -4), (4, -4), (9, -1), (3, 5), (-4, 4)], c.black)
+        eye.fill([(-6, 1), (-2, -2.6), (6, -2.4), (3, 3), (-3, 3)], lit)
+        eye.disk(pen.glance * side, 0, 2.9, c.black)
+        if mood.lids > 1 { eye.disk(-0.8 + pen.glance * side, -0.9, 1.1, lit) }
+        if mood.frown > 0 {
+            eye.fill([(-9, 1.4), (10, -2.2), (10, -6), (-9, -6)], c.black)
+        } else if pen.detail && mood.lids <= 1 {
+            eye.disk(-0.9 + pen.glance * side, -0.9, 0.85, lit)
         }
-        if pen.detail { eye.disk(-1, -1, 0.85, lit) }
     }
 
     private func helmet() {
@@ -561,20 +645,18 @@ private struct Driver {
             if split {
                 p.placed(0, -1, 0.9).optic()
             } else {
-                let height = (person == .beard ? 6.0 : 4) * pen.open
-                p.fill([(-15, -height), (5, -height), (17, -5), (8, height), (-15, height)],
-                       c.tone(0.12, 0.87))
-                p.line([(-15, 0), (6, 0), (14, -3)], c.tone(0.78, 0.5), max(0.6, 2 * pen.open))
-                switch pen.eyes {
-                case .bars:
-                    for x in [-4.0, 0, 4] { p.line([(x, -height), (x, height)], c.black, 1.6) }
-                case .loops:
-                    p.disk(0, 0, height, c.black)
-                    p.disk(0, 0, height * 0.55, c.white)
-                case .dots:
-                    p.disk(0, 0, height * 0.8, c.white)
-                case .arcs:
-                    p.line([(-5, height), (0, -height), (5, height)], c.black, 2)
+                let mood = pen.mood
+                let height = (mood.lids > 1 ? 7.0 : mood.frown > 0 ? 2.8 : 4.8) * pen.open
+                let slant = mood.frown * 3.4
+                if mood.shut {
+                    p.line([(-12, 4), (-6, -2), (1, -4), (8, -2), (14, 3)], c.tone(0.6, 0.8), pen.detail ? 4 : 5.4)
+                } else {
+                    p.fill([(-15, -height + slant), (5, -height), (17, -5), (8, height), (-15, height + slant)], c.tone(0.12, 0.87))
+                    p.line([(-15, slant), (6, 0), (14, -3)], c.tone(0.78, 0.5), max(0.6, 2 * pen.open))
+                    if mood.lids > 1 {
+                        p.disk(0, 0, height * 0.8, c.black)
+                        p.disk(0, 0, height * 0.45, c.white)
+                    }
                 }
             }
             if pen.detail {
@@ -669,13 +751,28 @@ private extension Pen {
             let w: Double = shape == .square || shape == .circle ? 12 : 8
             fill([(-w, snout), (0, snout - 3), (w, snout), (4, snout + 7),
                   (0, snout + 8), (-4, snout + 7)], c.black)
-            line([(0, snout + 7), (0, snout + 11)], c.black, 2)
+            line([(0, snout + 7), (0, snout + 10)], c.black, 2)
+            if shape != .triangle { animalMouth(snout + 10) }
             if detail { line([(1 - w, snout), (-1, snout - 2)], c.tone(0.6), 1.3) }
         }
         if mechanical {
             line([(0, contour[0].1), (0, eye.1 - 11), (4, eye.1 - 7), (4, eye.1 + 2)],
                  c.black, 1.8)
             if detail { line([(2, eye.1 - 18), (2, eye.1 - 12), (6, eye.1 - 8)], c.accent, 1) }
+        }
+    }
+
+    private func animalMouth(_ y: Double) {
+        let c = paints, weight = detail ? 2.0 : 3.0
+        if mood.parted > 0.5 && mood.smile > 0.5 {
+            fill([(-9, y - 1), (-3, y + 1), (3, y + 1), (9, y - 1), (5, y + 7), (0, y + 9), (-5, y + 7)], c.black)
+            fill([(-4, y + 6), (0, y + 4.4), (4, y + 6), (0, y + 7.6)], c.tone(0.4, 0.7))
+        } else if mood.parted > 0.5 {
+            fill([(-3, y + 1), (0, y), (3, y + 1), (3, y + 4), (0, y + 6), (-3, y + 4)], c.black)
+        } else if mood.frown > 0 {
+            line([(-7, y + 3), (7, y + 3)], c.black, weight)
+        } else {
+            line([(-8, y + 0.6), (-4, y + 3.4), (0, y), (4, y + 3.4), (8, y + 0.6)], c.black, weight)
         }
     }
 
@@ -746,19 +843,20 @@ private extension Pen {
                 socket.disk(10, -8, 1.2, c.white)
             }
         } else {
-            socket.fill([(-12,1), (-6,-7), (11,-9), (8,2), (0,7), (-7,5)], c.black)
-            socket.line([(-9,-4), (0,-9), (11,-11)], bright, 2)
+            let lift = mood.brow * 3, drop = mood.frown * 5
+            socket.fill([(-12, 1), (-6, -7 - lift), (11, -9 - lift), (9, 2), (0, 8), (-7, 6)], c.black)
+            socket.line([(-9, -4 - lift + drop), (0, -9 - lift + drop * 0.4), (11, -11 - lift)], bright, detail ? 2 : 3)
             var pupil = socket
             pupil.context.scaleBy(x: 1, y: open)
-            switch eyes {
-            case .arcs:
-                pupil.line([(-6,1), (0,-3), (6,0)], c.white, 2.6)
-            case .bars:
-                pupil.fill([(-6,-3), (6,-5), (5,2), (-4,3)], c.white)
-                pupil.line([(0,-4), (0,3)], c.black, 2.8)
-            case .dots, .loops:
-                pupil.disk(0, -1, 4.8, c.white)
-                if eyes == .loops { pupil.disk(0, -1, 2.6, c.black) }
+            if mood.shut {
+                pupil.line([(-7, 2.4), (-3.6, -1.8), (0, -3.2), (3.6, -1.8), (7, 2.4)], c.white, detail ? 2.8 : 4)
+            } else {
+                let r = mood.lids > 1 ? 6.2 : 4.8
+                pupil.disk(0, -0.6, r, c.white)
+                if mood.lids > 1 { pupil.disk(glance, -0.6, r * 0.5, c.black) }
+                if mood.frown > 0 {
+                    pupil.fill([(-8, 1.6), (8, -2), (8, -8), (-8, -8)], c.black)
+                }
             }
         }
     }

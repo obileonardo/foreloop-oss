@@ -29,7 +29,7 @@ struct ProjectGitAction: Sendable {
                      "-c", "push.pushOption=", "-c", "push.negotiate=false"]
         let arguments = flags + ["push", "--no-verify", "--no-follow-tags", "--no-signed", "--no-recurse-submodules",
                                  "--", "https://github.com/\(repository).git", "\(oid):refs/heads/\(branch)"]
-        return Self(title: "Push \(branch) to GitHub", binary: "/usr/bin/git", arguments: arguments,
+        return Self(title: InterfaceLanguage.format("Push %@ to GitHub", branch), binary: "/usr/bin/git", arguments: arguments,
                     project: project, repository: repository, branch: branch, commit: oid, pushesBranch: true)
     }
 
@@ -41,7 +41,7 @@ struct ProjectGitAction: Sendable {
               !title.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               !body.unicodeScalars.contains(where: { $0 != "\n" && $0 != "\t" && CharacterSet.controlCharacters.contains($0) }),
               SafetyGuards.redactSecrets(in: title) == title, SafetyGuards.redactSecrets(in: body) == body else { return nil }
-        return Self(title: "Create draft pull request", binary: gh,
+        return Self(title: InterfaceLanguage.text("Create draft pull request"), binary: gh,
                     arguments: ["pr", "create", "--repo", repository, "--base", base, "--head", head,
                                 "--title", title, "--body", body, "--draft"], project: project,
                     repository: repository, branch: head, commit: oid)
@@ -52,7 +52,7 @@ struct ProjectGitAction: Sendable {
               !pullRequest.isDraft, pullRequest.number > 0,
               pullRequest.url == URL(string: "https://github.com/\(repository)/pull/\(pullRequest.number)"),
               let oid = pullRequest.headRefOid, isOID(oid) else { return nil }
-        return Self(title: "Request squash merge for #\(pullRequest.number)", binary: gh,
+        return Self(title: InterfaceLanguage.format("Request squash merge for %@", "#\(pullRequest.number)"), binary: gh,
                     arguments: ["pr", "merge", String(pullRequest.number), "--repo", repository,
                                 "--match-head-commit", oid, "--squash"], project: project, repository: repository)
     }
@@ -117,7 +117,7 @@ struct ProjectGitAction: Sendable {
         guard difference == 1, environment != nil else { return .unavailable }
         let arguments = flags + ["commit", "--only", "--no-verify", "--no-gpg-sign",
                                  "-m", "Restore local Foreloop checkpoint", "--"] + paths
-        return .ready(Self(title: "Commit restored files on \(restore.branch)", binary: "/usr/bin/git", arguments: arguments,
+        return .ready(Self(title: InterfaceLanguage.format("Commit restored files on %@", restore.branch), binary: "/usr/bin/git", arguments: arguments,
                            project: project, repository: "", restored: restore))
     }
 

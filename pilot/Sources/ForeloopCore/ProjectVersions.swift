@@ -37,6 +37,10 @@ package struct ProjectVersions: Sendable {
         var files = [String: Entry]()
         var content = [Data: Data]()
         var skipped = 0
+        /// The latest change to any saved file or listed folder, and whether the request was already sent
+        /// when the files read so far were last checked.
+        var newest = 0
+        var settled = false
         var repository: String?
         var branch: String?
         var revision: Data?
@@ -61,18 +65,24 @@ package struct ProjectVersions: Sendable {
     let storage: URL
     package init(storage: URL) { self.storage = storage }
 
+    /// `sent` is the moment the request went to the agent, once it has. A capture still running then may
+    /// finish, but it is saved only if everything in it last changed before that moment.
     @discardableResult
-    package func capture(project: RegisteredProject, reason: Reason) throws -> Checkpoint {
+    package func capture(project: RegisteredProject, reason: Reason,
+                         sent: @Sendable () -> Int? = { nil }) throws -> Checkpoint {
         try Task.checkCancellation()
         return try withArchive(project) { archive in
-            let scan = try Self.scan(archive, reuseUnchanged: reason == .prompt)
+            let scan = try Self.scan(archive, reuseUnchanged: reason == .prompt, sent: sent)
             try Task.checkCancellation()
+            if let sent = sent(), scan.newest >= sent || !PromptCheckpoint.hasExactTimes(archive.projectFD) {
+                throw PromptCheckpoint.TooLate()
+            }
             if let previous = archive.history.first, previous.files.count == scan.files.count,
                scan.files.allSatisfy({ previous.files[$0.key]?.sameContent(as: $0.value) == true }),
                previous.checkpoint.branch == scan.branch, previous.checkpoint.skipped == scan.skipped {
                 return previous.checkpoint
             }
-            return try Self.record(scan, reason: reason, in: archive)
+            return try Self.record(scan, reason: reason, in: archive, sent: sent)
         }
     }
 
@@ -151,7 +161,9 @@ package struct ProjectVersions: Sendable {
     }
 
     /// Each revision shares unchanged blobs. Publish a complete index before retiring any cached bytes.
-    static func record(_ scan: Scan, reason: Reason, in archive: Archive) throws -> Checkpoint {
+    static func record(_ scan: Scan, reason: Reason, in archive: Archive,
+                       sent: () -> Int? = { nil }) throws -> Checkpoint {
+        var scan = scan
         let checkpoint = Checkpoint(id: UUID(), date: .now, reason: reason, count: scan.files.count,
                                     skipped: scan.skipped, branch: scan.branch)
         let current = Snapshot(checkpoint: checkpoint, files: scan.files)
@@ -177,6 +189,7 @@ package struct ProjectVersions: Sendable {
         }
         for (digest, data) in scan.content where !data.isEmpty {
             try Task.checkCancellation()
+            try settle(&scan, in: archive, sent: sent)
             let name = key(digest)
             if ProjectFileAccess.metadata(name, in: archive.objectFD) == nil {
                 guard try ProjectFileAccess.create(name, data: data, in: archive.objectFD, mode: 0o600) else { throw Failure.busy }

@@ -41,6 +41,7 @@ public enum CallMessage: Codable, Sendable, Equatable {
     case challenge(UUID, Data)
     case join(String, Data)
     case admitted(String)
+    case declined
     case mic(Bool)
     case sound(rate: Int, pcm: Data)
     case cast(String)
@@ -79,6 +80,19 @@ public enum CallMessage: Codable, Sendable, Equatable {
         guard !safe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               CallMessage.cast(safe).packet() != nil else { return nil }
         return safe
+    }
+
+    /// A shared pane's rows down to the last one with text. The rows below it are the unused part of the terminal.
+    public static func visibleRows(_ frame: String) -> String {
+        let rows = frame.split(separator: "\n", omittingEmptySubsequences: false)
+        let last = rows.lastIndex { $0.contains { !$0.isWhitespace } } ?? -1
+        return rows[...last].joined(separator: "\n")
+    }
+
+    /// The type size that fits a line set at `size` into the width there is. It only ever makes it smaller.
+    public static func fontSize(_ size: Double, lineWidth: Double, available: Double) -> Double {
+        guard lineWidth > available, available > 0 else { return size }
+        return max(4, (size * available / lineWidth * 10).rounded(.down) / 10)
     }
 
     public static func validAudio(rate: Int, pcm: Data) -> Bool {

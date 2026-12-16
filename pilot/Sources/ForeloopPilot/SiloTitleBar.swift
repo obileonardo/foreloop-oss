@@ -46,24 +46,18 @@ private struct SiloRuledTitleStrip: View {
                     .frame(width: compact ? 156 : 198)
                 cellRule
                 numberedControls(compact: compact)
-                    // Keep the complete preset name legible on a standard desktop while
-                    // leaving room for named Agents and Channels keys in the next cell.
-                    .frame(maxWidth: max(640, width - 1120))
+                    .frame(maxWidth: .infinity)
                     .layoutPriority(1)
                 cellRule
-                WorkspaceActions(model: model, style: style)
-                    .padding(.horizontal, compact ? 4 : 8)
-                    .frame(maxWidth: .infinity)
-                cellRule
-                SoundControl(style: style)
+                TitleSwitches(model: model, showsInstruments: showsInstruments)
                 cellRule
                 clockCell(compact: compact)
-                    .frame(width: compact ? 90 : 114)
+                    .frame(width: compact ? 108 : 124)
             }
             .frame(height: stripHeight)
-            .background(colors.ground.opacity(0.95), in: Rectangle())
+            .background(colors.ground.opacity(Light.full), in: Rectangle())
             .overlay(alignment: .top) {
-                Rectangle().fill(colors.rule.opacity(0.7)).frame(height: 1.5).accessibilityHidden(true)
+                Rectangle().fill(colors.rule).frame(height: LineWeight.frame).accessibilityHidden(true)
             }
             .siloOutline(colors.rule, width: 1)
             .padding(.leading, leadingInset)
@@ -73,16 +67,16 @@ private struct SiloRuledTitleStrip: View {
     }
 
     private var cellRule: some View {
-        Rectangle().fill(colors.rule).frame(width: 1).accessibilityHidden(true)
+        WorkspaceRule(.frame, vertical: true)
     }
 
     private func brandCell(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 2 : 3.5) {
-            HStack(alignment: .center, spacing: 7) {
+        VStack(alignment: .leading, spacing: compact ? Gap.hair : Gap.tight) {
+            HStack(alignment: .center, spacing: Gap.close) {
                 ThemeLogoMark(layout: .silo, color: colors.ink, secondary: colors.dim, size: compact ? 15 : 17)
                 Text(verbatim: "FORELOOP")
-                    .font(SiloType.label(compact ? 12.5 : 13.5, .bold))
-                    .tracking(0.55)
+                    .font(SiloType.label(.text, .bold))
+                    .tracking(Tracking.caps)
                     .foregroundStyle(colors.ink)
                     .lineLimit(1)
                     .fixedSize()
@@ -90,38 +84,28 @@ private struct SiloRuledTitleStrip: View {
                     .accessibilityAddTraits(.isHeader)
                 if !BuildVariant.isDaily {
                     Text(verbatim: "TEST")
-                        .font(SiloType.mono(9, .bold))
-                        .tracking(0.4)
+                        .font(SiloType.mono(.label, .bold))
+                        .tracking(Tracking.caps)
                         .foregroundStyle(colors.ink)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, Gap.tight)
+                        .padding(.vertical, Gap.hair)
                         .background(colors.bandFill, in: Rectangle())
-                        .siloOutline(colors.rule.opacity(0.8), width: 1)
-                        .help("Separate test build with its own data. Your daily Foreloop is unaffected.")
+                        .siloOutline(colors.rule.opacity(Light.full), width: 1)
+                        .help(InterfaceLanguage.text("Separate test build with its own data. Your daily Foreloop is unaffected."))
                         .accessibilityLabel(InterfaceLanguage.text("Test build"))
                 }
                 Spacer(minLength: 0)
             }
-            Text(verbatim: "PRJ // \(model.activeProjectName.uppercased())")
-                .font(SiloType.mono(compact ? 9 : 9.5, .medium))
-                .tracking(0.65)
-                .foregroundStyle(colors.dim)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityHidden(true)
         }
-        .padding(.horizontal, compact ? 9 : 12)
-        .padding(.vertical, compact ? 4 : 6)
+        .padding(.horizontal, compact ? Gap.close : Gap.inside)
+        .padding(.vertical, compact ? Gap.tight : Gap.close)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func numberedControls(compact: Bool) -> some View {
-        let approvalCount = model.siloPendingApprovalCount
-        let lookName = compact
-            ? String(style.look.preset.name.split(separator: " ").first ?? Substring(style.look.preset.name))
-            : style.look.preset.name
+        let approvalCount = model.pendingApprovalCount
         return HStack(spacing: 0) {
             SiloNumberedControl(
                 index: "01", key: InterfaceLanguage.text("Project"), value: model.activeProjectName,
@@ -130,17 +114,17 @@ private struct SiloRuledTitleStrip: View {
                 model.siloPopover = nil
                 model.toggleProjects()
             }
-            .accessibilityLabel("Project: \(model.activeProjectName)")
+            .accessibilityLabel(InterfaceLanguage.text("Project") + ": " + model.activeProjectName)
             .help("\(model.activeProjectName) · \(InterfaceLanguage.text("Find Project")) (\(model.shortcut(.projects).label))")
 
             controlDivider
 
             layoutControl(compact: compact)
                 .anchorPreference(key: SiloLayoutAnchorKey.self, value: .bounds) { $0 }
-                .accessibilityLabel("Layout: \(model.workspaceLayout.name)")
+                .accessibilityLabel(InterfaceLanguage.text("Layout") + ": " + model.workspaceLayout.name)
                 .accessibilityValue(model.siloPopover == .layout ? "Expanded" : "Collapsed")
-                .accessibilityHint("Shows the four layouts")
-                .help("Choose the terminal layout")
+                .accessibilityHint(InterfaceLanguage.text("Shows the four layouts"))
+                .help(InterfaceLanguage.text("Choose the terminal layout"))
 
             controlDivider
 
@@ -154,82 +138,24 @@ private struct SiloRuledTitleStrip: View {
             }
             .accessibilityLabel(approvalCount > 0 ? "Approvals: \(approvalCount) waiting" : "Approvals: \(model.channelPolicy.displayName)")
             .help(model.channelPolicy.explanation)
-
-            controlDivider
-
-            SiloNumberedControl(
-                index: "04", key: InterfaceLanguage.text("Instruments"), value: showsInstruments ? InterfaceLanguage.text("On") : InterfaceLanguage.text("Off"),
-                lamp: showsInstruments, selected: false, compact: compact
-            ) {
-                model.siloPopover = nil
-                model.toggleInstruments()
-            }
-            .accessibilityLabel(InterfaceLanguage.text("Instruments"))
-            .accessibilityValue(showsInstruments ? InterfaceLanguage.text("Shown") : InterfaceLanguage.text("Hidden"))
-            .help(Text(verbatim: "Toggle Instruments (\(model.shortcut(.instruments).label))"))
-
-            controlDivider
-
-            SiloNumberedControl(
-                index: "05", key: InterfaceLanguage.text("Look"), value: lookName,
-                shortValue: String(lookName.prefix(while: { $0 != " " })),
-                chevron: true, selected: model.showThemeInspector, compact: compact
-            ) {
-                model.siloPopover = nil
-                model.showThemeInspector.toggle()
-            }
-            .accessibilityLabel("Look: \(style.look.preset.name)")
-            .help("Toggle Looks (\(model.shortcut(.looks).label))")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The Layout key stays lit even when the selector is closed.
+    /// It lights only while its menu is open, as its neighbours do: the lit plate says where you are.
     private func layoutControl(compact: Bool) -> some View {
         let open = model.siloPopover == .layout
-        return SiloButton(action: {
+        return SiloNumberedControl(
+            index: "02", key: InterfaceLanguage.text("Layout"), value: model.workspaceLayout.name.uppercased(),
+            monospaced: true, chevron: true, selected: open, compact: compact
+        ) {
             InterfaceSounds.shared.play(open ? .dismissPicker : .layoutPicker)
             model.siloPopover = open ? nil : .layout
-        }) { hovered, pressed, focused in
-            let recessed = open || pressed
-            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
-                HStack(spacing: compact ? 3 : 4) {
-                    Text(verbatim: "02")
-                        .font(SiloType.mono(9, .bold))
-                        .fixedSize()
-                    Text(verbatim: InterfaceLanguage.text("Layout").uppercased())
-                        .font(SiloType.label(9.5, .bold))
-                        .fontWidth(compact ? .condensed : .standard)
-                        .tracking(compact ? 0.2 : 0.75)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                HStack(spacing: compact ? 3 : 4) {
-                    CapsaGlyph(icon: .presets, size: compact ? 13 : 15)
-                    Text(verbatim: model.workspaceLayout.name.uppercased())
-                        .font(SiloType.mono(compact ? 10.5 : 11, .bold))
-                        .tracking(0.35)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    CapsaGlyph(icon: .chevron, size: compact ? 11 : 12)
-                }
-            }
-            .foregroundStyle(recessed ? colors.ink : colors.ground)
-            .padding(.horizontal, compact ? 5 : 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background {
-                if recessed { colors.bandFill }
-                else { SiloPlateFill(level: hovered ? .pale : .bright) }
-            }
-            .siloOutline(recessed ? colors.select : colors.ink, width: 1)
-            .siloFocusRing(focused, outset: 1)
-            .padding(.horizontal, 3)
-            .padding(.vertical, 4)
         }
     }
 
     private var controlDivider: some View {
-        Rectangle().fill(colors.rule.opacity(0.45)).frame(width: 1).padding(.vertical, 4).accessibilityHidden(true)
+        WorkspaceRule(.quiet, vertical: true).padding(.vertical, Gap.tight)
     }
 
     /// Condensed local Mac clock ticking once per second without motion (D-058).
@@ -239,8 +165,8 @@ private struct SiloRuledTitleStrip: View {
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 Text(verbatim: text)
-                    .font(SiloType.clock(compact ? 17 : 20))
-                    .tracking(compact ? 0.6 : 1.0)
+                    .font(SiloType.clock(compact ? .heading : .display))
+                    .tracking(compact ? Tracking.caps : Tracking.wide)
                     .foregroundStyle(colors.ink)
                     .lineLimit(1)
                     .fixedSize()
@@ -248,7 +174,7 @@ private struct SiloRuledTitleStrip: View {
             }
             .transaction { $0.animation = nil }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Local time")
+            .accessibilityLabel(InterfaceLanguage.text("Local time"))
             .accessibilityValue(text)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -277,21 +203,21 @@ private struct SiloNumberedControl: View {
 
     var body: some View {
         SiloButton(action: action) { hovered, pressed, focused in
-            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
-                HStack(spacing: compact ? 3 : 4) {
+            VStack(alignment: .leading, spacing: compact ? Gap.hair : Gap.tight) {
+                HStack(spacing: compact ? Gap.hair : Gap.tight) {
                     Text(verbatim: index)
-                        .font(SiloType.mono(9, .bold))
+                        .font(SiloType.mono(.label, .bold))
                         .foregroundStyle(alert ? colors.alert : selected || pressed ? colors.ink : colors.rule)
                         .fixedSize()
                     Text(verbatim: key.uppercased())
-                        .font(SiloType.label(9.5, .bold))
+                        .font(SiloType.label(.label, .bold))
                         .fontWidth(compact ? .condensed : .standard)
-                        .tracking(compact ? 0.2 : 0.75)
-                        .foregroundStyle(selected || hovered ? colors.ink.opacity(0.82) : colors.dim)
+                        .tracking(compact ? Tracking.caps : Tracking.caps)
+                        .foregroundStyle(selected || hovered ? colors.ink.opacity(Light.full) : colors.dim)
                         .lineLimit(1)
                         .minimumScaleFactor(0.9)
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: Gap.tight) {
                     if lamp {
                         Rectangle()
                             .fill(colors.barBright)
@@ -300,16 +226,16 @@ private struct SiloNumberedControl: View {
                     }
                     Group {
                         if monospaced {
-                            Text(verbatim: value).font(SiloType.mono(compact ? 11 : 11.5, .semibold))
+                            Text(verbatim: value).font(SiloType.mono(.label, .semibold))
                         } else if let shortValue, shortValue != value {
                             ViewThatFits(in: .horizontal) {
                                 Text(verbatim: value.uppercased()).fixedSize()
                                 Text(verbatim: shortValue.uppercased())
                             }
-                            .font(SiloType.mono(11, .bold)).tracking(0.35)
+                            .font(SiloType.mono(.label, .bold)).tracking(Tracking.caps)
                         } else {
-                            Text(verbatim: value.uppercased()).font(SiloType.mono(compact ? 10.5 : 11, .bold))
-                                .tracking(compact ? 0.1 : 0.35)
+                            Text(verbatim: value.uppercased()).font(SiloType.mono(.label, .bold))
+                                .tracking(compact ? Tracking.caps : Tracking.caps)
                                 .minimumScaleFactor(0.86)
                         }
                     }
@@ -322,25 +248,25 @@ private struct SiloNumberedControl: View {
                     }
                 }
             }
-            .padding(.horizontal, compact ? 5 : 8)
-            .padding(.vertical, compact ? 4 : 5)
+            .padding(.horizontal, compact ? Gap.tight : Gap.close)
+            .padding(.vertical, Gap.tight)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(
-                pressed ? colors.bandFill.opacity(0.92)
-                    : selected ? colors.selectFill.opacity(0.85)
-                    : hovered ? colors.panel.opacity(0.75) : .clear, in: Rectangle()
+                pressed ? colors.bandFill.opacity(Light.full)
+                    : selected ? colors.selectFill.opacity(Light.full)
+                    : hovered ? colors.panel.opacity(Light.strong) : .clear, in: Rectangle()
             )
             .overlay(alignment: .bottom) {
                 if selected || pressed {
                     Rectangle()
-                        .fill(alert ? colors.alert : colors.rule.opacity(0.95))
+                        .fill(alert ? colors.alert : colors.rule.opacity(Light.full))
                         .frame(height: 1.5)
                         .accessibilityHidden(true)
                 }
             }
             .overlay {
                 if focused {
-                    Rectangle().inset(by: 1).strokeBorder(colors.focus, lineWidth: 1.5).accessibilityHidden(true)
+                    Rectangle().inset(by: 1).strokeBorder(colors.focus, lineWidth: LineWeight.frame).accessibilityHidden(true)
                 }
             }
         }

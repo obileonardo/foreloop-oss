@@ -11,6 +11,16 @@ struct LayoutEmptyState: View {
     enum Category {
         case projects, files, approvals, history, search
 
+        var icon: WorkspaceIcon {
+            switch self {
+            case .projects: .folder
+            case .files: .file
+            case .approvals: .approval
+            case .history: .history
+            case .search: .search
+            }
+        }
+
         var tabLetter: String {
             switch self {
             case .projects: "P"
@@ -23,11 +33,11 @@ struct LayoutEmptyState: View {
 
         var cardLabel: String {
             switch self {
-            case .projects: "PROJECTS"
-            case .files: "FILES"
-            case .approvals: "APPROVALS"
-            case .history: "HISTORY"
-            case .search: "SEARCH"
+            case .projects: "Projects"
+            case .files: "Files"
+            case .approvals: "Approvals"
+            case .history: "History"
+            case .search: "Search"
             }
         }
     }
@@ -38,57 +48,34 @@ struct LayoutEmptyState: View {
     var isError = false
 
     var body: some View {
+        VStack(spacing: style.gaps.group) {
+            emblem.accessibilityHidden(true)
+            Text(verbatim: InterfaceLanguage.text(message))
+                .font(style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text))
+                .foregroundStyle(isError ? style.alert : style.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 320)
+        }
+        .padding(style.gaps.group)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Each layout's own picture: the tube's card deck, the register's dithered badge, and elsewhere the sign on its plate.
+    @ViewBuilder private var emblem: some View {
         switch style.layout {
         case .severance:
-            severanceBody
+            SeveranceRollerdeckEmblem(tabLetter: category.tabLetter, cardLabel: InterfaceLanguage.text(category.cardLabel).uppercased(),
+                                      ink: isError ? style.alert : style.ink, glow: isError ? style.alert : style.focus, style: style)
         case .silo:
-            siloBody
+            let colors = SiloColors(style.siloTheme)
+            SiloDitherEmblem(category: category, ink: isError ? colors.alert : colors.ink, rule: isError ? colors.alert : colors.rule)
         case .workstation, .roadster:
-            Text(message)
-                .font(style.surfaceFont(size: 12.5))
+            CapsaGlyph(icon: category.icon, size: style.glyphs.feature)
                 .foregroundStyle(isError ? style.alert : style.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: Height.header + Gap.close, height: Height.header + Gap.close)
+                .background { CardFace() }
         }
-    }
-
-    private var severanceBody: some View {
-        VStack(spacing: 14) {
-            SeveranceRollerdeckEmblem(
-                tabLetter: category.tabLetter,
-                cardLabel: category.cardLabel,
-                ink: isError ? style.alert : style.ink,
-                glow: isError ? style.alert : style.focus,
-                style: style
-            )
-            Text(message)
-                .font(SeveranceFace.font(14))
-                .tracking(0.4)
-                .foregroundStyle(isError ? style.alert : style.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var siloBody: some View {
-        let colors = SiloColors(style.siloTheme)
-        return VStack(spacing: 12) {
-            SiloDitherEmblem(
-                category: category,
-                ink: isError ? colors.alert : colors.ink,
-                rule: isError ? colors.alert : colors.rule
-            )
-            Text(verbatim: message.uppercased())
-                .font(SiloType.mono(10.5, .semibold))
-                .tracking(1.6)
-                .foregroundStyle(isError ? colors.alert : colors.dim)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .accessibilityLabel(message)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -177,7 +164,7 @@ struct SiloDitherEmblem: View {
             leaders.move(to: CGPoint(x: midX - 20, y: midY + 20))
             leaders.addLine(to: CGPoint(x: midX - 28, y: midY + 28))
             leaders.addLine(to: CGPoint(x: midX - 34, y: midY + 28))
-            context.stroke(leaders, with: .color(rule.opacity(0.85)), lineWidth: 1)
+            context.stroke(leaders, with: .color(rule.opacity(Light.full)), lineWidth: LineWeight.rule)
 
             context.fill(Path(CGRect(x: midX + 33, y: midY - 29.5, width: 3, height: 3)), with: .color(ink))
             context.fill(Path(CGRect(x: midX - 36, y: midY + 26.5, width: 3, height: 3)), with: .color(ink))

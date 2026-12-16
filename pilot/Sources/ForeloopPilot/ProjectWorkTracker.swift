@@ -26,46 +26,59 @@ final class ProjectWorkTracker: ObservableObject {
         let store: ChannelStore
     }
     private struct Draft {
-        let id = UUID()
         let folder: String
-        var version: UUID?
-        var capture: Task<ProjectVersions.Checkpoint?, Never>?
+        let checkpoint: PromptCheckpoint
     }
     private var turns: [UUID: Turn] = [:]
     private var drafts: [UUID: Draft] = [:]
+    /// Restore points still being saved for requests already sent.
+    private var sent: [UUID: Task<Void, Never>] = [:]
+    /// Projects already reported as unable to have one. Work keeps saying so, without a notice at every request.
+    private var unable: Set<String> = []
     private var analyses: [UUID: Task<Void, Never>] = [:]
 
-    func prepare(_ pane: UUID, project: RegisteredProject, settings: URL) {
-        drafts[pane]?.capture?.cancel()
-        let versions = ProjectVersions(storage: settings.deletingLastPathComponent().appendingPathComponent("Versions", isDirectory: true))
-        var draft = Draft(folder: project.path)
-        let key = draft.id
-        let capture = Task.detached(priority: .utility) {
-            try? versions.capture(project: project, reason: .prompt)
-        }
-        draft.capture = capture
-        drafts[pane] = draft
-        Task { [weak self] in
-            let result = await capture.value
-            guard let self, drafts[pane]?.id == key else { return }
-            drafts[pane]?.version = result?.id
-            drafts[pane]?.capture = nil
-            revision += 1
-        }
+    private func checkpoint(_ project: RegisteredProject, settings: URL) -> PromptCheckpoint {
+        PromptCheckpoint(project: project, versions: ProjectVersions(
+            storage: settings.deletingLastPathComponent().appendingPathComponent("Versions", isDirectory: true)))
     }
 
-    func submitted(_ pane: UUID, project: RegisteredProject, store: ChannelStore, title: String?, provider: String, versions: Bool) {
-        // Don't stall Return or attach a snapshot that might include edits made after submission.
+    func prepare(_ pane: UUID, project: RegisteredProject, settings: URL) {
+        drafts[pane]?.checkpoint.cancel()
+        drafts[pane] = Draft(folder: project.path, checkpoint: checkpoint(project, settings: settings))
+    }
+
+    /// Return never waits. The restore point may finish a moment later, always from before the request,
+    /// and `missed` runs if there cannot be one. Pass no settings to send without a restore point.
+    func submitted(_ pane: UUID, project: RegisteredProject, store: ChannelStore, title: String?, provider: String,
+                   settings: URL?, missed: @escaping @MainActor (String) -> Void) {
         let draft = drafts.removeValue(forKey: pane)
-        draft?.capture?.cancel()
-        let version = versions && draft?.folder == project.path ? draft?.version : nil
-        notices[project.path] = versions && version == nil
-            ? InterfaceLanguage.text("No verified checkpoint for the last request. Check Versions before restoring.") : nil
+        notices[project.path] = nil
+        let id = UUID()
+        if let settings {
+            let point = draft?.folder == project.path ? draft!.checkpoint : checkpoint(project, settings: settings)
+            point.send()
+            sent[id] = Task { [weak self] in
+                let result = await Result { () async throws(PromptCheckpoint.Missed) in try await point.checkpoint() }
+                guard !Task.isCancelled, let self else { return }
+                sent[id] = nil
+                switch result {
+                case .success(let saved):
+                    unable.remove(project.path)
+                    do { try store.link(saved.id, toTurn: id, in: project) } catch {
+                        notices[project.path] = InterfaceLanguage.text("Could not update the task. Check its status in Work.")
+                    }
+                case .failure(let miss):
+                    let notice = InterfaceLanguage.text("Couldn’t save a checkpoint before your last request. Check Versions before restoring.")
+                    notices[project.path] = notice
+                    if miss.passing || unable.insert(project.path).inserted { missed(notice) }
+                }
+                revision += 1
+            }
+        } else { draft?.checkpoint.cancel() }
         guard let title else { return }
         finish(pane)
-        let id = UUID()
         do {
-            try store.recordTasks([title], in: project, provider: provider, turn: id, version: version, state: .working)
+            try store.recordTasks([title], in: project, provider: provider, turn: id, state: .working)
             turns[pane] = Turn(id: id, project: project, store: store)
             revision += 1
         } catch {
@@ -94,13 +107,15 @@ final class ProjectWorkTracker: ObservableObject {
     }
 
     func closed(_ pane: UUID) {
-        drafts.removeValue(forKey: pane)?.capture?.cancel()
+        drafts.removeValue(forKey: pane)?.checkpoint.cancel()
         finish(pane)
     }
 
     func stopSnapshots() {
-        for draft in drafts.values { draft.capture?.cancel() }
+        for draft in drafts.values { draft.checkpoint.cancel() }
+        for point in sent.values { point.cancel() }
         drafts.removeAll()
+        sent.removeAll()
     }
 
     func stopTracking() {

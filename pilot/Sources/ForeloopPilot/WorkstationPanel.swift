@@ -84,7 +84,7 @@ private struct ControlPanelFrame: ViewModifier {
                 ZStack(alignment: .top) {
                     Color(hex: tones.panel).opacity(panelOpacity)
                     if !reduceTransparency && style.look.preset == .midnightGlass {
-                        LinearGradient(colors: [Color(hex: tones.glassRim).opacity(0.045), .clear],
+                        LinearGradient(colors: [Color(hex: tones.glassRim).opacity(Light.trace), .clear],
                                        startPoint: .top, endPoint: .bottom)
                             .frame(height: 28)
                     }
@@ -93,7 +93,7 @@ private struct ControlPanelFrame: ViewModifier {
             }
             .overlay {
                 Rectangle()
-                    .strokeBorder(Color(hex: tones.panelBorder).opacity(hairlineOpacity), lineWidth: 1)
+                    .strokeBorder(Color(hex: tones.panelBorder).opacity(hairlineOpacity), lineWidth: LineWeight.rule)
                     .allowsHitTesting(false)
             }
             .overlay {
@@ -102,15 +102,15 @@ private struct ControlPanelFrame: ViewModifier {
                         .strokeBorder(
                             LinearGradient(colors: [Color(hex: tones.glassRim).opacity(rimOpacity), .clear],
                                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 1
+                            lineWidth: LineWeight.rule
                         )
                         .allowsHitTesting(false)
                 }
             }
             .overlay {
                 CornerBrackets(arm: 12)
-                    .stroke(increased ? style.ink : style.bracket, lineWidth: 1.25)
-                    .padding(0.625)
+                    .stroke(increased ? style.ink : style.bracket, lineWidth: LineWeight.rule)
+                    .padding(LineWeight.rule)
                     .allowsHitTesting(false)
             }
     }
@@ -134,35 +134,6 @@ struct ControlStatusLED: View {
             .fill(color)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
-    }
-}
-
-/// The session state as a machined outlined badge in capitals with a live flat LED, green while running.
-/// One UAS telemetry row: a 15 px Capsa glyph and tracked uppercase key on the left, crisp reading on the right.
-struct TelemetryRow<Value: View>: View {
-    let icon: WorkspaceIcon
-    let label: String
-    let style: WorkspaceStyle
-    var height: CGFloat = 44
-    @ViewBuilder let value: () -> Value
-
-    var body: some View {
-        HStack(spacing: 7) {
-            CapsaGlyph(icon: icon, style: style.look.icons, size: 13)
-                .foregroundStyle(style.mist)
-            Text(label)
-                .textCase(.uppercase)
-                .font(style.uiFont(size: 10, weight: .semibold))
-                .tracking(0.65)
-                .foregroundStyle(style.secondary)
-                .lineLimit(1)
-                .fixedSize()
-            Spacer(minLength: 4)
-            value()
-        }
-        .frame(minHeight: height)
-        .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 1) }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -242,166 +213,112 @@ struct WorkstationTelemetry: View {
     @State private var contentHeight: CGFloat?
 
     private var isShell: Bool { space.id == SpaceBar.permanentID }
-    private var rowHeight: CGFloat { compact ? 27 : 30 }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: compact ? 9 : 13) {
-                VStack(spacing: 0) {
-                    titleBlock
-                    session
-                }
-                .background(style.drawingSurface)
-                .overlay { Rectangle().strokeBorder(style.bracket).allowsHitTesting(false) }
-
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        Text(InterfaceLanguage.text("Instruments"))
-                            .textCase(.uppercase)
-                            .tracking(1)
-                            .font(style.monoFont(size: 11, weight: .semibold))
-                            .foregroundStyle(style.ink)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        if let quota {
-                            TimelineView(.periodic(from: .now, by: 30)) { timeline in
-                                Text(readingAge(quota, at: timeline.date))
-                                    .font(style.monoFont(size: 10))
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.trailing)
-                                    .foregroundStyle(model.usageRefreshFailed ? style.alert : style.secondary)
-                            }
-                        }
-                        WorkspaceIconButton(icon: .close, label: InterfaceLanguage.text("Hide Instruments"), style: style, size: 26) {
-                            model.toggleInstruments()
-                        }
-                    }
-                    .padding(.leading, 12)
-                    .padding(.trailing, 5)
-                    .frame(height: compact ? 29 : 33)
-                    .background(style.rail)
-                    meters
-                        .padding(.horizontal, compact ? 9 : 12)
-                        .padding(.bottom, compact ? 6 : 9)
-                }
-                .background(style.drawingSurface)
-                .overlay { Rectangle().strokeBorder(style.bracket).allowsHitTesting(false) }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        // The drawing takes whatever height the readings leave, so the column ends where the terminal does. When the
+        // readings alone are taller than that, the column scrolls.
+        ViewThatFits(in: .vertical) {
+            column
+            ScrollView { column }.scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: contentHeight)
     }
 
-    private var session: some View {
-        VStack(spacing: 0) {
-            if let terminal = space.terminalState, let tab = space.activeTab {
-                TerminalProjection(terminal: terminal, tab: tab, style: style)
-                    .frame(height: compact ? 104 : 148)
-                    .padding(.horizontal, compact ? -8 : -11)
-            } else {
-                TelemetryRow(icon: .presets, label: InterfaceLanguage.text("Terminal grid"), style: style, height: rowHeight) {
-                    telemetryValue(InterfaceLanguage.text("No session"), style: style, quiet: true)
-                }
+    private var column: some View {
+        VStack(spacing: compact ? Gap.close : Gap.inside) {
+            VStack(spacing: 0) {
+                titleBlock
+                drawing
             }
-            let place = SessionPlace(space: space, projectPath: model.activeProjectPath)
-            TelemetryRow(icon: .folder, label: place.isReported ? InterfaceLanguage.text("Path") : InterfaceLanguage.text("Launch path"), style: style, height: rowHeight) {
-                telemetryValue(place.displayedPath, style: style).help(place.current)
-            }
-            TelemetryRow(icon: .shield, label: InterfaceLanguage.text("Approvals"), style: style, height: rowHeight) {
-                telemetryValue(model.channelPolicy.indicator, style: style)
-            }
-            .help(model.channelPolicy.explanation)
+            .background(style.drawingSurface)
+            .overlay { Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule).allowsHitTesting(false) }
+            instruments
+                .background(style.drawingSurface)
+                .overlay { Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule).allowsHitTesting(false) }
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, compact ? 9 : 12)
-        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var drawing: some View {
+        if let terminal = space.terminalState, let tab = space.activeTab {
+            TerminalProjection(terminal: terminal, tab: tab, style: style)
+                .frame(minHeight: 104, idealHeight: 104, maxHeight: .infinity)
+        } else {
+            WorkspaceEmpty(icon: .terminal, title: "No session", message: "Its grid is drawn here while it runs.") { EmptyView() }
+                .padding(style.gaps.group)
+                .frame(minHeight: 104, maxHeight: .infinity)
+        }
     }
 
     private var titleBlock: some View {
         let project = URL(fileURLWithPath: model.activeProjectPath).lastPathComponent
         let place = SessionPlace(space: space, projectPath: model.activeProjectPath)
-        return VStack(spacing: 3) {
-            HStack(spacing: 4) {
-                VStack(spacing: 1) {
-                    ZStack {
-                        Canvas { context, size in
-                            var ticks = Path()
-                            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                            for x in [CGFloat(4), size.width - 8] {
-                                ticks.move(to: CGPoint(x: x, y: center.y))
-                                ticks.addLine(to: CGPoint(x: x + 4, y: center.y))
-                            }
-                            for y in [CGFloat(3), size.height - 7] {
-                                ticks.move(to: CGPoint(x: center.x, y: y))
-                                ticks.addLine(to: CGPoint(x: center.x, y: y + 4))
-                            }
-                            context.stroke(ticks, with: .color(style.bracket), lineWidth: 1)
+        return VStack(spacing: Gap.hair) {
+            HStack(spacing: Gap.tight) {
+                ZStack {
+                    Canvas { context, size in
+                        var ticks = Path()
+                        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                        for x in [Gap.tight, size.width - Gap.close] {
+                            ticks.addLines([CGPoint(x: x, y: center.y), CGPoint(x: x + Gap.tight, y: center.y)])
                         }
-                        SpaceMark(spaceID: space.id, size: compact ? 26 : 33, iconStyle: style.look.icons)
-                            .foregroundStyle(style.mist)
+                        for y in [Gap.tight, size.height - Gap.close] {
+                            ticks.addLines([CGPoint(x: center.x, y: y), CGPoint(x: center.x, y: y + Gap.tight)])
+                        }
+                        context.stroke(ticks, with: .color(style.frameRule), lineWidth: LineWeight.rule)
                     }
-                    Text(space.definition.name)
-                        .minimumScaleFactor(0.82)
-                        .textCase(.uppercase)
-                        .font(style.monoFont(size: 10, weight: .medium))
-                        .tracking(0.25)
-                        .foregroundStyle(style.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 2)
-                        .padding(.bottom, 3)
+                    SpaceMark(spaceID: space.id, size: compact ? style.glyphs.feature * 0.8 : style.glyphs.feature, iconStyle: style.look.icons)
+                        .foregroundStyle(style.mist)
                 }
-                .frame(width: compact ? 64 : 76)
-                .overlay { Rectangle().strokeBorder(style.bracket, lineWidth: 1) }
+                .frame(width: compact ? Height.header + Gap.inside : Height.header + style.gaps.group)
+                .overlay { Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(InterfaceLanguage.text("Space"))
                 .accessibilityValue(space.definition.name)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Gap.hair) {
                     Text(verbatim: project.isEmpty ? model.activeProjectPath : project)
-                        .font(style.uiFont(size: compact ? 17 : 21, weight: .semibold))
-                        .tracking(-0.4)
-                        .foregroundStyle(style.drawingSurface)
+                        .font(style.uiFont(compact ? .heading : .display, weight: .semibold))
+                        .tracking(Tracking.heading)
+                        .foregroundStyle(style.selectInk)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .padding(.leading, 8)
-                        .padding(.trailing, 12)
+                        .padding(.leading, Gap.close)
+                        .padding(.trailing, Gap.inside)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: compact ? 31 : 37)
-                        .background { DrawingIDPlate().fill(style.mist) }
+                        .background { DrawingIDPlate().fill(style.selectFill) }
                         .help(model.activeProjectPath)
                         .accessibilityLabel(InterfaceLanguage.text("Project"))
                         .accessibilityValue(project.isEmpty ? model.activeProjectPath : project)
                         .accessibilityAddTraits(.isHeader)
-                    stampField(InterfaceLanguage.text("Look"), value: style.look.preset.name)
+                    BranchReading(place: place) { branch in
+                        stampField(InterfaceLanguage.text("Branch"), value: branch ?? InterfaceLanguage.text("No branch"))
+                    }
                 }
             }
-            BranchReading(place: place) { branch in
-                stampField(InterfaceLanguage.text("Branch"), value: branch ?? InterfaceLanguage.text("Not available"), wraps: true)
-            }
         }
-        .padding(5)
+        .padding(Gap.tight)
         .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .bottom) { Rectangle().fill(style.bracket).frame(height: 1) }
+        .overlay(alignment: .bottom) { WorkspaceRule(.frame) }
     }
 
     private func stampField(_ name: String, value: String, wraps: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.tight) {
             Text(name)
-                .font(style.monoFont(size: 10))
+                .font(style.monoFont(.label))
                 .textCase(.uppercase)
                 .foregroundStyle(style.mist)
                 .fixedSize()
             Text(verbatim: value)
-                .font(style.monoFont(size: 11, weight: .medium))
+                .font(style.monoFont(.label, weight: .medium))
                 .foregroundStyle(style.ink)
                 .lineLimit(wraps ? nil : 1)
                 .fixedSize(horizontal: false, vertical: wraps)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Gap.close)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
+        .padding(.vertical, Gap.hair)
         .frame(minHeight: compact ? 17 : 19)
-        .overlay { Rectangle().strokeBorder(style.panelHairline, lineWidth: 1) }
+        .overlay { Rectangle().strokeBorder(style.panelHairline, lineWidth: LineWeight.rule) }
         .help(value)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(wraps ? "\(name), \(value)" : name)
@@ -420,64 +337,56 @@ struct WorkstationTelemetry: View {
         if quota != nil { return InterfaceLanguage.text("Plan usage") }
         return InterfaceLanguage.text("Context")
     }
-    private var meters: some View {
+    /// One header for the whole block: what is being read, when it was read, and the three things to do with it.
+    private var instruments: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: Gap.tight) {
                 Button { model.showInlineMeters.toggle() } label: {
-                    HStack(spacing: 10) {
-                        CapsaGlyph(icon: .activity, style: style.look.icons, size: 15)
-                        Text(reading == nil ? InterfaceLanguage.text("Meters") : readingName)
-                            .textCase(.uppercase)
-                            .font(style.monoFont(size: 11, weight: .semibold))
-                            .tracking(0.5)
-                            .lineLimit(1)
-                        Spacer(minLength: 3)
-                        if reading == nil {
-                            Text(InterfaceLanguage.text("Standby"))
-                                .textCase(.uppercase)
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                .tracking(0.75)
-                                .foregroundStyle(style.secondary)
-                        }
-                        if memory != nil {
-                            Text(InterfaceLanguage.text("Live")).textCase(.uppercase).font(style.monoFont(size: 10))
-                        }
-                        CapsaGlyph(icon: .chevron, style: style.look.icons, size: 10)
+                    HStack(spacing: Gap.close) {
+                        Text(verbatim: reading == nil ? InterfaceLanguage.text("Meters") : readingName).lineLimit(1).fixedSize()
+                        CapsaGlyph(icon: .chevron, size: style.glyphs.inline)
                             .rotationEffect(model.showInlineMeters ? .degrees(180) : .zero)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.showInlineMeters)
-                    }
-                    .foregroundStyle(meterHovered || meterFocused ? style.ink : style.secondary)
-                    .frame(minHeight: 35)
-                    .contentShape(Rectangle())
-                    .overlay {
-                        if meterFocused {
-                            RoundedRectangle(cornerRadius: style.ringRadius())
-                                .strokeBorder(style.focus, lineWidth: 1.5)
-                                .padding(-3)
-                        }
+                            .animation(reduceMotion ? nil : WorkspaceMotion.move(MotionStep.state), value: model.showInlineMeters)
                     }
                 }
-                .buttonStyle(.plain)
-                .focused($meterFocused)
-                .onHover { meterHovered = $0 }
+                .buttonStyle(WorkspaceButtonStyle(role: .quiet))
                 .accessibilityLabel(InterfaceLanguage.text("Meters"))
-                .accessibilityValue(model.showInlineMeters ? InterfaceLanguage.text("Expanded") : InterfaceLanguage.text("Collapsed"))
-                .accessibilityHint("Shows or hides the sampling and provider details")
-                if model.isRefreshingUsage {
-                    ProgressView().controlSize(.small)
-                        .accessibilityLabel("Refreshing usage")
-                } else if model.activeSpaceReadsUsage {
-                    WorkspaceIconButton(icon: .refresh, label: InterfaceLanguage.text("Refresh usage"), style: style, size: 26) {
-                        model.refreshUsage()
+                .accessibilityValue(InterfaceLanguage.text(model.showInlineMeters ? "Expanded" : "Collapsed"))
+                .accessibilityHint(InterfaceLanguage.text("Shows or hides the sampling and provider details"))
+                .layoutPriority(1)
+                Spacer(minLength: 0)
+                // The name wins: the age stands here only where all of it fits.
+                TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                    ViewThatFits(in: .horizontal) {
+                        Group {
+                            if memory != nil {
+                                Text(InterfaceLanguage.text("Live"))
+                            } else if let quota {
+                                Text(readingAge(quota, at: timeline.date)).foregroundStyle(model.usageRefreshFailed ? style.alert : style.secondary)
+                            }
+                        }
+                        .fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
                     }
-                    .disabled(!model.canRefreshUsage)
                 }
+                .font(style.uiFont(.label)).foregroundStyle(style.secondary).lineLimit(1)
+                if model.isRefreshingUsage {
+                    WorkspaceProgress().accessibilityLabel(InterfaceLanguage.text("Refreshing usage")).frame(width: Height.control)
+                } else if model.activeSpaceReadsUsage {
+                    WorkspaceIconButton(icon: .refresh, label: "Refresh usage") { model.refreshUsage() }
+                        .disabled(!model.canRefreshUsage)
+                }
+                WorkspaceIconButton(icon: .close, label: "Hide Instruments", shortcut: model.shortcut(.instruments).label) { model.toggleInstruments() }
             }
-            .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 1) }
-
+            .padding(.horizontal, Gap.tight)
+            .frame(height: compact ? Height.row : Height.bar)
+            .overlay(alignment: .bottom) { WorkspaceRule(.quiet) }
             TimelineView(.periodic(from: .now, by: 30)) { timeline in
                 readings(at: timeline.date)
             }
+            .padding(.horizontal, Gap.inside)
+            .padding(.top, Gap.inside)
+            .padding(.bottom, Gap.tight)
         }
     }
 
@@ -486,21 +395,21 @@ struct WorkstationTelemetry: View {
         if let reading {
             let sampleStatus: String? = memory != nil ? nil : model.usageRefreshFailed ? InterfaceLanguage.text("Refresh failed")
                 : sampleAge(quota, context: context, at: date, missing: InterfaceLanguage.text("No sample"))
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Gap.close) {
                 if let quota {
-                    HStack(alignment: .top, spacing: compact ? 9 : 14) {
+                    HStack(alignment: .top, spacing: compact ? Gap.close : style.gaps.group) {
                         ForEach(Array(quota.windows.enumerated()), id: \.offset) { _, window in
                             planWindow(window, date: date)
                         }
                     }
                     .id(space.id)
                 } else {
-                    HStack(spacing: 9) {
+                    HStack(spacing: Gap.close) {
                         WorkstationGauge(value: reading, style: style, compact: true)
-                        VStack(alignment: .trailing, spacing: 3) {
+                        VStack(alignment: .trailing, spacing: Gap.hair) {
                             if let sampleStatus {
                                 Text(sampleStatus)
-                                    .font(style.monoFont(size: 10))
+                                    .font(style.monoFont(.label))
                                     .foregroundStyle(model.usageRefreshFailed ? style.alert : style.secondary)
                             }
                             WorkstationLCD(percent: reading, style: style, compact: compact,
@@ -513,7 +422,7 @@ struct WorkstationTelemetry: View {
                 }
                 UsageWarningRows(model: model, style: style)
             }
-            .padding(.bottom, 9)
+            .padding(.bottom, Gap.close)
 
             if (memory != nil || model.showInlineMeters), model.meterAbsenceNote == nil {
                 VStack(spacing: 0) {
@@ -534,23 +443,23 @@ struct WorkstationTelemetry: View {
                         }
                     }
                 }
-                .overlay(alignment: .bottom) { Rectangle().fill(style.border).frame(height: 1) }
+                .overlay(alignment: .bottom) { WorkspaceRule(.quiet) }
             }
         } else {
             // Keep the LCD unlit until the platform reports a reading.
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    ControlStatusLED(color: style.secondary.opacity(0.65), style: style, size: 5)
-                    Text(InterfaceLanguage.text("Channel"))
+            VStack(alignment: .leading, spacing: Gap.inside) {
+                HStack(spacing: Gap.close) {
+                    ControlStatusLED(color: style.secondary.opacity(Light.strong), style: style, size: 5)
+                    Text(InterfaceLanguage.text(model.activeSpaceID == "shell" ? "Memory" : "Plan usage"))
                         .textCase(.uppercase)
-                        .font(style.uiFont(size: 10, weight: .semibold))
-                        .tracking(0.85)
+                        .font(style.uiFont(.label, weight: .semibold))
+                        .tracking(Tracking.caps)
                         .foregroundStyle(style.secondary)
                         .lineLimit(1)
                         .fixedSize()
-                    Spacer(minLength: 6)
+                    Spacer(minLength: Gap.close)
                     Text(InterfaceLanguage.text("Not available"))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(style.monoFont(.label, weight: .medium))
                         .foregroundStyle(style.secondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -559,14 +468,14 @@ struct WorkstationTelemetry: View {
 
                 WorkstationLCD(percent: nil, style: style, compact: compact, physicalBytes: nil)
 
-                Text(model.meterAbsenceNote ?? (isShell ? "No memory reading yet." : "No usage reading yet."))
-                    .font(style.uiFont(size: 11.5))
+                Text(model.meterAbsenceNote ?? InterfaceLanguage.text(isShell ? "No memory reading yet." : "No usage reading yet."))
+                    .font(style.uiFont(.label))
                     .foregroundStyle(style.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 UsageWarningRows(model: model, style: style)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, Gap.close)
         }
     }
 
@@ -578,28 +487,28 @@ struct WorkstationTelemetry: View {
     }
 
     private func planWindow(_ window: UsageSample.Window, date: Date) -> some View {
-        let name = InterfaceLanguage.text(usageWindowName(window.windowMinutes))
+        let name = usageWindowName(window.windowMinutes)
         let value = window.quotaPercent
         let reset = window.reset.map { resetText($0, at: date) }
-        return VStack(spacing: 5) {
+        return VStack(spacing: Gap.tight) {
             Text(name.uppercased())
-                .font(style.monoFont(size: 11, weight: .semibold))
+                .font(style.monoFont(.label, weight: .semibold))
                 .foregroundStyle(style.mist)
             WorkstationGauge(value: value, style: style, compact: compact)
             if let reset {
                 Text(InterfaceLanguage.text("Resets").uppercased())
-                    .font(style.monoFont(size: 9.5)).foregroundStyle(style.secondary)
+                    .font(style.monoFont(.label)).foregroundStyle(style.secondary)
                 Text(reset)
-                    .font(style.monoFont(size: 11.5, weight: .medium))
+                    .font(style.monoFont(.label, weight: .medium))
                     .foregroundStyle(style.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 7)
-        .background(style.mist.opacity(0.025))
-        .overlay { Rectangle().strokeBorder(style.border, lineWidth: 1) }
+        .padding(.vertical, Gap.close)
+        .background(style.mist.opacity(Light.trace))
+        .overlay { Rectangle().strokeBorder(style.border, lineWidth: LineWeight.rule) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(name)
         .accessibilityValue(InterfaceLanguage.format("%@ used", percent(value))
@@ -607,24 +516,24 @@ struct WorkstationTelemetry: View {
     }
 
     private func detail(_ name: String, _ value: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.inside) {
             Text(name)
                 .textCase(.uppercase)
-                .font(style.uiFont(size: 10.5, weight: .semibold))
-                .tracking(0.75)
+                .font(style.uiFont(.label, weight: .semibold))
+                .tracking(Tracking.caps)
                 .foregroundStyle(style.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            Spacer(minLength: Gap.close)
             Text(value ?? InterfaceLanguage.text("Not available"))
                 .layoutPriority(1)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced).monospacedDigit())
+                .font(style.monoFont(.label, weight: .medium))
                 .foregroundStyle(value == nil ? style.secondary : style.ink)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Gap.tight)
         .frame(minHeight: 30)
-        .overlay(alignment: .top) { Rectangle().fill(style.border).frame(height: 1) }
+        .overlay(alignment: .top) { WorkspaceRule(.quiet) }
         .accessibilityElement(children: .combine)
     }
 
@@ -680,16 +589,16 @@ private struct WorkstationLCD: View {
                         }
                     }
                 }
-                context.fill(track, with: .color(style.mist.opacity(style.isDark ? 0.20 : 0.17)))
+                context.fill(track, with: .color(style.mist.opacity(style.isDark ? Light.low : Light.soft)))
                 context.fill(segments, with: .color(style.mist))
             }
             .frame(height: compact ? 24 : 32)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Gap.tight)
+            .padding(.vertical, Gap.tight)
             .background(style.rail)
-            .overlay { Rectangle().strokeBorder(style.bracket, lineWidth: 1) }
+            .overlay { Rectangle().strokeBorder(style.bracket, lineWidth: LineWeight.rule) }
 
-            VStack(spacing: 2) {
+            VStack(spacing: Gap.hair) {
                 Canvas { context, size in
                     var divisions = Path()
                     let divisionsCount = 16
@@ -698,7 +607,7 @@ private struct WorkstationLCD: View {
                         divisions.move(to: CGPoint(x: x, y: 0))
                         divisions.addLine(to: CGPoint(x: x, y: index.isMultiple(of: 4) ? 5 : 2))
                     }
-                    context.stroke(divisions, with: .color(style.bracket), lineWidth: 1)
+                    context.stroke(divisions, with: .color(style.bracket), lineWidth: LineWeight.rule)
                 }
                 .frame(height: 5)
                 ZStack {
@@ -709,10 +618,10 @@ private struct WorkstationLCD: View {
                     }
                     Text((maxValue / 2).formatted(.number.precision(.fractionLength(0...1))))
                 }
-                .font(style.monoFont(size: 10))
+                .font(style.monoFont(.label))
                 .foregroundStyle(style.mist)
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, Gap.tight)
         }
         .accessibilityHidden(true)
     }
@@ -738,7 +647,7 @@ private struct DeckKeyFace: View {
                                height: size.height - bevel - lowerLip)
             guard inner.width > 0, inner.height > 0 else { return }
             let tones = style.panelTones
-            let base = selected ? style.mist : Color(hex: tones.chipFill)
+            let base = selected ? style.selectFill : Color(hex: tones.chipFill)
             let light = Color(hex: tones.chipHighlight)
             let shade = style.isDark ? Color(hex: tones.backdropBottom) : style.ink
 
@@ -760,17 +669,17 @@ private struct DeckKeyFace: View {
                 path.closeSubpath()
                 context.fill(path, with: .color(color))
             }
-            let high = light.opacity(style.isDark ? 0.35 : 0.80)
-            let low = shade.opacity(style.isDark ? 0.74 : 0.24)
+            let high = light.opacity(style.isDark ? Light.mid : Light.full)
+            let low = shade.opacity(style.isDark ? Light.strong : Light.low)
             facet(upperEdge, recessed ? low : high)
             facet(lowerEdge, recessed ? high : low)
 
             if !selected {
                 let tint = style.isDark ? light : style.bracket
-                context.fill(Path(inner), with: .color(tint.opacity(hovered ? 0.16 : 0.09)))
+                context.fill(Path(inner), with: .color(tint.opacity(hovered ? Light.soft : Light.faint)))
             }
             if contrast == .increased {
-                context.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(style.bracket), lineWidth: 1)
+                context.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(style.bracket), lineWidth: LineWeight.rule)
             }
         }
         .allowsHitTesting(false)
@@ -789,10 +698,10 @@ private struct ControlKeyPress: ButtonStyle {
             .offset(y: !reduceMotion && configuration.isPressed ? 1.5 : 0)
             .background {
                 DeckKeyFace(style: style, selected: selected, hovered: hovered, pressed: configuration.isPressed)
-                    .padding(.horizontal, 1.75)
+                    .padding(.horizontal, Gap.hair)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: configuration.isPressed ? 0.05 : 0.13), value: configuration.isPressed)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: selected)
+            .animation(reduceMotion ? nil : WorkspaceMotion.enter(configuration.isPressed ? MotionStep.press : MotionStep.state), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : WorkspaceMotion.enter(MotionStep.state), value: selected)
             .contentShape(Rectangle())
     }
 }
@@ -811,12 +720,12 @@ struct ControlSpaceKey: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let ink = selected ? style.drawingSurface : style.ink
+        let ink = selected ? style.selectInk : style.ink
         Button(action: action) {
-            VStack(spacing: 4) {
-                HStack(spacing: 5) {
+            VStack(spacing: Gap.tight) {
+                HStack(spacing: Gap.tight) {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: Gap.tight) {
                             SpaceMark(spaceID: space.id, size: compact ? 14 : 15, iconStyle: style.look.icons)
                                 .overlay(alignment: .bottom) {
                                     if space.isRunning {
@@ -830,14 +739,14 @@ struct ControlSpaceKey: View {
                     }
                     Spacer(minLength: 0)
                     if let shortcut, space.attention == nil {
-                        Text(shortcut).font(style.monoFont(size: 9.5, weight: .medium))
+                        Text(shortcut).font(style.monoFont(.label, weight: .medium))
                             .foregroundStyle(selected ? ink : style.mist)
                             .fixedSize().accessibilityHidden(true)
                     }
                 }
-                .padding(.trailing, space.attention == nil ? 0 : 12)
+                .padding(.trailing, space.attention == nil ? 0 : Gap.inside)
                 if let meter {
-                    HStack(spacing: 5) {
+                    HStack(spacing: Gap.tight) {
                         if meter.stale {
                             Text(InterfaceLanguage.text("Stale").uppercased()).fixedSize()
                         } else {
@@ -847,7 +756,7 @@ struct ControlSpaceKey: View {
                                 for index in 0..<count {
                                     let level = min(1, max(0, meter.percent * Double(count) / 100 - Double(index)))
                                     let cell = CGRect(x: pitch * CGFloat(index), y: 0, width: max(1, pitch - 1), height: size.height)
-                                    context.fill(Path(cell), with: .color(ink.opacity(0.14)))
+                                    context.fill(Path(cell), with: .color(ink.opacity(Light.soft)))
                                     context.fill(Path(CGRect(x: cell.minX, y: 0, width: cell.width * level, height: cell.height)),
                                                  with: .color(selected ? ink : style.mist))
                                 }
@@ -857,29 +766,29 @@ struct ControlSpaceKey: View {
                         if meter.stale { Spacer(minLength: 0) }
                         Text(verbatim: meter.shortText).fixedSize()
                     }
-                    .font(style.monoFont(size: 10, weight: .semibold))
+                    .font(style.monoFont(.label, weight: .semibold))
                     .foregroundStyle(selected ? ink : style.secondary)
                     .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Gap.close)
             .foregroundStyle(ink)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay { if focused { Rectangle().strokeBorder(selected ? ink : style.focus, lineWidth: 2).padding(5) } }
+            .overlay { if focused { Rectangle().strokeBorder(selected ? ink : style.focus, lineWidth: LineWeight.strong).padding(Gap.tight) } }
         }
         .buttonStyle(ControlKeyPress(style: style, hovered: hovered, selected: selected))
         .focused($focused)
         .focusEffectDisabled()
         .onHover { hovered = $0 }
-        .accessibilityLabel("\(space.definition.name) Space")
+        .accessibilityLabel(InterfaceLanguage.format("%@ Space", space.definition.name))
         .accessibilityValue(spaceStatusLabel(space, meter))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var keyLabel: some View {
         Text(space.definition.name.uppercased())
-            .font(style.uiFont(size: compact ? 11.5 : 12, weight: .semibold))
-            .tracking(compact ? 0.2 : 0.35).lineLimit(1)
+            .font(style.uiFont(.label, weight: .semibold))
+            .tracking(compact ? Tracking.caps : Tracking.caps).lineLimit(1)
     }
 }
 
@@ -896,10 +805,10 @@ struct ControlKey: View {
     var body: some View {
         Button(action: action) {
             keyContent
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Gap.inside)
             .foregroundStyle(hovered || focused ? style.ink : style.mist)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay { if focused { Rectangle().strokeBorder(style.focus, lineWidth: 2).padding(5) } }
+            .overlay { if focused { Rectangle().strokeBorder(style.focus, lineWidth: LineWeight.strong).padding(Gap.tight) } }
         }
         .buttonStyle(ControlKeyPress(style: style, hovered: hovered))
         .focused($focused)
@@ -913,7 +822,7 @@ struct ControlKey: View {
             glyph
         } else {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
+                HStack(spacing: Gap.tight) {
                     glyph
                     label
                 }.fixedSize()
@@ -924,7 +833,7 @@ struct ControlKey: View {
     }
 
     private var label: some View {
-        Text(title.uppercased()).font(style.uiFont(size: 11, weight: .semibold)).tracking(0.35).lineLimit(1)
+        Text(title.uppercased()).font(style.uiFont(.label, weight: .semibold)).tracking(Tracking.caps).lineLimit(1)
     }
 
     private var glyph: some View {
@@ -941,157 +850,3 @@ enum ControlPanelInsets {
     static let gap: CGFloat = 10
 }
 
-/// A machined Siemens title-bar chip (D-035, D-036): flat 2 pt plate with subtle inner top specular highlight,
-/// semantic green LED for Approvals, crisp key-vs-value ink hierarchy, and distinct active/hover/focus states.
-struct ControlTitlePill: View {
-    let icon: WorkspaceIcon
-    let key: String?
-    let value: String
-    let showsChevron: Bool
-    let statusDot: Bool
-    let selected: Bool
-    let pressed: Bool
-    let focused: Bool
-    let style: WorkspaceStyle
-
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let tones = style.panelTones
-        let chipShape = RoundedRectangle(cornerRadius: style.controlRadius)
-        let strokeColor: Color = selected
-            ? style.focus.opacity(style.isDark ? 0.62 : 0.55)
-            : hovered
-                ? style.ink.opacity(style.isDark ? 0.24 : 0.22)
-                : Color(hex: tones.chipBorder).opacity(contrast == .increased ? 1.0 : tones.chipBorderOpacity)
-
-        HStack(spacing: 6.5) {
-            if statusDot {
-                ControlStatusLED(color: style.ok, style: style, size: 5.5)
-            } else {
-                CapsaGlyph(icon: icon, style: style.look.icons, size: 13.5)
-                    .foregroundStyle(selected ? style.focus : hovered ? style.ink : style.secondary)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                if let key {
-                    Text(key)
-                        .font(style.monoFont(size: 10, weight: .medium))
-                        .textCase(.uppercase)
-                        .tracking(0.35)
-                        .foregroundStyle(style.mist)
-                        .fixedSize()
-                }
-                Text(value)
-                    .font(style.uiFont(size: 12.5, weight: .semibold))
-                    .foregroundStyle(style.ink)
-                    .truncationMode(.middle)
-            }
-            if showsChevron {
-                CapsaGlyph(icon: .chevron, style: style.look.icons, size: 10.5)
-                    .foregroundStyle(style.secondary)
-            }
-        }
-        .font(style.uiFont(size: 12, weight: .medium))
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .frame(height: 32)
-        .background {
-            ZStack(alignment: .top) {
-                Color(hex: tones.chipFill).opacity(reduceTransparency ? 1.0 : tones.chipFillOpacity)
-                if selected {
-                    style.accent.opacity(style.isDark ? 0.18 : 0.08)
-                } else if pressed {
-                    style.ink.opacity(style.isDark ? 0.10 : 0.07)
-                } else if hovered {
-                    style.ink.opacity(style.isDark ? 0.05 : 0.03)
-                }
-                if !reduceTransparency {
-                    Rectangle()
-                        .fill(Color(hex: tones.chipHighlight).opacity(tones.chipHighlightOpacity))
-                        .frame(height: 1)
-                }
-            }
-            .clipShape(chipShape)
-        }
-        .overlay {
-            chipShape.strokeBorder(strokeColor, lineWidth: 1)
-        }
-        .overlay {
-            if focused {
-                RoundedRectangle(cornerRadius: style.ringRadius())
-                    .inset(by: -2.5)
-                    .strokeBorder(style.focus, lineWidth: 1.5)
-            }
-        }
-        .contentShape(chipShape)
-        .onHover { hovered = $0 }
-    }
-}
-
-/// A sheet or panel button on the control panel (D-035, D-036): flat 2 pt machined chip in the Look's type.
-/// Destructive buttons keep the alert colour; quiet buttons have no plate until hovered.
-struct ControlSurfaceButtonStyle: ButtonStyle {
-    let style: WorkspaceStyle
-    var quiet = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        ControlSurfaceButton(configuration: configuration, style: style, quiet: quiet)
-    }
-}
-
-private struct ControlSurfaceButton: View {
-    let configuration: ButtonStyleConfiguration
-    let style: WorkspaceStyle
-    let quiet: Bool
-    @State private var hovered = false
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
-
-    var body: some View {
-        let tones = style.panelTones
-        let pressed = configuration.isPressed
-        let ink = configuration.role == .destructive ? style.alert : style.ink
-        let plate = !quiet || hovered || pressed
-        let shape = RoundedRectangle(cornerRadius: style.controlRadius)
-        configuration.label
-            .font(style.uiFont(size: 12, weight: .medium))
-            .lineLimit(1)
-            .foregroundStyle(quiet && !hovered ? style.secondary : ink)
-            .padding(.horizontal, quiet ? 9 : 12)
-            .frame(minHeight: quiet ? 24 : 28)
-            .background {
-                if plate {
-                    ZStack(alignment: .top) {
-                        Color(hex: tones.chipFill).opacity(style.isDark ? 0.85 : 0.95)
-                        ink.opacity(pressed ? 0.12 : hovered ? 0.06 : 0.02)
-                        Rectangle()
-                            .fill(Color(hex: tones.chipHighlight).opacity(tones.chipHighlightOpacity))
-                            .frame(height: 1)
-                    }
-                    .clipShape(shape)
-                }
-            }
-            .overlay {
-                if plate {
-                    shape.strokeBorder(
-                        configuration.role == .destructive
-                            ? style.alert.opacity(hovered ? 0.72 : 0.45)
-                            : (hovered ? style.ink.opacity(0.28) : Color(hex: tones.chipBorder).opacity(tones.chipBorderOpacity)),
-                        lineWidth: 1
-                    )
-                }
-            }
-            .overlay {
-                if focused {
-                    RoundedRectangle(cornerRadius: style.ringRadius())
-                        .inset(by: -2.5)
-                        .strokeBorder(style.focus, lineWidth: 1.5)
-                }
-            }
-            .contentShape(shape)
-            .opacity(enabled ? 1 : 0.45)
-            .onHover { hovered = $0 }
-    }
-}

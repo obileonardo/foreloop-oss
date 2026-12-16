@@ -1,6 +1,6 @@
 import Foundation
 
-/// Original, short pulse and triangle phrases. Samples include their own headroom.
+/// Original, short phrases. The phrase belongs to the action, the sound of it belongs to the layout.
 package enum RetroCue: String, CaseIterable, Sendable {
     case welcome, login, send, question, approval, warning, complete, accept, cancel, tab, split, space, enabled
 
@@ -32,10 +32,10 @@ package enum RetroCue: String, CaseIterable, Sendable {
         case .copyTasks: [(78, 20), (83, 30)]
         case .taskEdit: [(70, 16), (66, 23)]
         case .taskFilter: [(81, 24), (77, 20)]
-        case .terminalPreferences: [(64, 25), (59, 28)]
+        case .terminalPreferences: [(64, 18), (0, 16), (64, 18), (59, 28)]
         case .displayPreferences: [(70, 21), (77, 28)]
         case .notificationPreferences: [(79, 30), (84, 46)]
-        case .profiles: [(60, 24), (67, 28)]
+        case .profiles: [(60, 24), (0, 12), (67, 18), (64, 24)]
         case .shortcuts: [(80, 18), (74, 32)]
         case .newTab: [(67, 23), (74, 32)]
         case .splitBelow: [(65, 26), (53, 51)]
@@ -43,16 +43,16 @@ package enum RetroCue: String, CaseIterable, Sendable {
         case .back: [(69, 32), (57, 40)]
         case .layout: [(59, 22), (66, 25), (71, 53)]
         case .look: [(73, 18), (80, 20), (85, 36)]
-        case .instruments: [(54, 19), (66, 34)]
-        case .fold: [(68, 18), (56, 33)]
+        case .instruments: [(54, 19), (0, 12), (66, 20), (61, 26)]
+        case .fold: [(68, 14), (63, 14), (56, 30)]
         case .palette: [(75, 19), (82, 38)]
         case .search: [(82, 22), (78, 29)]
         case .history: [(69, 21), (62, 19), (55, 33)]
-        case .projects: [(58, 38), (65, 32)]
-        case .settings: [(64, 18), (0, 13), (68, 24)]
+        case .projects: [(58, 38), (0, 14), (65, 20), (58, 26)]
+        case .settings: [(64, 18), (0, 13), (71, 24), (68, 18)]
         case .appearances: [(71, 22), (76, 33)]
         case .files: [(70, 16), (73, 31)]
-        case .explore: [(56, 24), (63, 26), (70, 37)]
+        case .explore: [(56, 24), (63, 26), (0, 16), (75, 37)]
         case .approvals: [(60, 20), (65, 22), (69, 30)]
         case .activity: [(72, 22), (0, 14), (72, 20), (79, 27)]
         case .agents: [(60, 26), (67, 33), (76, 43)]
@@ -65,32 +65,32 @@ package enum RetroCue: String, CaseIterable, Sendable {
         case .eyes: [(84, 19), (0, 13), (84, 18)]
         case .tint: [(86, 28)]
         case .saved: [(65, 35), (72, 48), (77, 67)]
-        case .newChannel: [(57, 27), (64, 27), (69, 57)]
+        case .newChannel: [(57, 27), (64, 27), (62, 18), (69, 57)]
         case .created: [(55, 40), (67, 36), (74, 76)]
         case .member: [(76, 18), (83, 24)]
         case .removeMember: [(77, 22), (70, 28)]
         case .lead: [(67, 21), (71, 21), (79, 41)]
         case .channel: [(59, 22), (64, 28)]
-        case .discussion: [(67, 24), (70, 31)]
+        case .discussion: [(67, 24), (0, 18), (70, 18), (70, 24)]
         case .ownership: [(58, 32), (70, 31)]
         case .inbox: [(77, 21), (74, 30)]
         case .runs: [(69, 22), (76, 23), (69, 35)]
-        case .tasks: [(63, 20), (68, 26)]
-        case .note: [(74, 22), (81, 30), (86, 48)]
+        case .tasks: [(63, 20), (68, 18), (63, 24)]
+        case .note: [(74, 22), (0, 14), (86, 22), (81, 46)]
         case .postTask: [(64, 27), (67, 32), (74, 51)]
         case .summary: [(69, 26), (72, 30), (76, 54)]
-        case .generate: [(62, 27), (67, 31), (74, 46)]
+        case .generate: [(62, 18), (65, 18), (69, 18), (74, 18), (77, 42)]
         case .saveSummary: [(76, 29), (72, 34), (79, 67)]
         case .confirm: [(70, 39), (0, 14), (75, 61)]
         case .terminalDone: [(64, 42), (71, 44), (76, 81)]
         case .runDone: [(60, 28), (64, 33), (67, 39), (72, 66)]
         case .runRequest: [(62, 47), (0, 19), (69, 40), (74, 83)]
-        case .reply: [(68, 24), (73, 26)]
+        case .reply: [(73, 18), (68, 18), (75, 30)]
         case .quote: [(79, 26), (0, 11), (72, 33)]
         case .insertReply: [(64, 25), (74, 25), (81, 40)]
         case .sessions: [(59, 22), (66, 36)]
         case .closeSessions: [(66, 20), (59, 25)]
-        case .projectWork: [(56, 24), (63, 30), (68, 48)]
+        case .projectWork: [(56, 34), (0, 12), (68, 48)]
         case .versions: [(74, 23), (67, 20), (63, 30)]
         case .taskAdded: [(68, 31), (72, 24), (80, 40)]
         case .taskDone: [(71, 28), (78, 25), (83, 55)]
@@ -98,14 +98,14 @@ package enum RetroCue: String, CaseIterable, Sendable {
         case .taskWorking: [(61, 24), (68, 20), (73, 28)]
         case .taskReview: [(76, 30), (0, 24), (74, 54)]
         case .taskDrop: [(69, 20), (62, 28)]
-        case .clearWorkers: [(73, 30), (61, 34)]
-        case .starter: [(67, 19), (71, 25)]
+        case .clearWorkers: [(73, 16), (69, 16), (64, 16), (57, 34)]
+        case .starter: [(62, 19), (71, 25)]
         case .duplicate: [(57, 21), (64, 20), (0, 10), (64, 29)]
         case .archive: [(64, 19), (60, 24), (52, 33)]
         case .restore: [(52, 22), (60, 26), (64, 38)]
         case .blink: [(83, 16), (0, 12), (78, 17)]
         case .refresh: [(70, 21), (65, 19), (70, 32)]
-        case .openSpace: [(57, 29), (69, 41)]
+        case .openSpace: [(57, 18), (64, 18), (69, 41)]
         case .callEnd: [(81, 28), (69, 68)]
         case .welcome: [(57, 68), (64, 52), (71, 64), (76, 132)]
         case .login: [(62, 52), (69, 72), (74, 125)]
@@ -119,7 +119,7 @@ package enum RetroCue: String, CaseIterable, Sendable {
         case .tab: [(74, 38)]
         case .split: [(60, 34), (72, 48)]
         case .space: [(63, 25)]
-        case .enabled: [(64, 46), (71, 49), (76, 86)]
+        case .enabled: [(64, 46), (0, 22), (76, 34), (71, 30), (76, 70)]
         }
     }
 
@@ -132,27 +132,48 @@ package enum RetroCue: String, CaseIterable, Sendable {
         }
     }
 
-    package static let sampleRate = 44_100
+    /// The movement behind the action. It stays the same in every layout, so an action is recognisable anywhere.
+    var gesture: CueGesture {
+        switch self {
+        case .tab, .space, .channel, .profile, .tint, .shape, .eyes, .blink, .taskFilter: .tick
+        case .palette, .search, .history, .projects, .settings, .appearances, .files, .explore, .approvals, .activity,
+             .agents, .channels, .discussion, .ownership, .inbox, .runs, .tasks, .projectWork, .versions, .sessions,
+             .overview, .layoutPicker, .modelList, .agentPolicy, .instruments, .terminalPreferences, .displayPreferences,
+             .notificationPreferences, .profiles, .shortcuts, .openSpace, .reviewRestore, .reviewCommit, .newAgent,
+             .newChannel, .call: .open
+        case .back, .fold, .dismissPicker, .closeSessions, .callEnd, .cancel: .close
+        case .look, .layout, .lead, .starter, .quote, .reply, .taskEdit, .taskWorking, .taskReopen, .refresh: .choose
+        case .newTab, .split, .splitBelow, .member, .guest, .taskAdded, .duplicate, .insertReply, .copyTasks, .note,
+             .restore: .add
+        case .removeMember, .taskDrop, .clearWorkers, .archive, .revertFiles: .remove
+        case .saved, .created, .saveSummary, .checkpoint, .accept, .send, .postTask, .generate, .confirm: .commit
+        case .warning, .approval, .question, .runRequest, .taskReview: .alert
+        case .complete, .terminalDone, .runDone, .taskDone, .summary, .welcome, .login, .enabled: .finish
+        }
+    }
 
-    package func wave() -> Data {
+    package var level: CueLevel {
+        switch self {
+        case .warning, .approval, .question, .runRequest: .attention
+        case .complete, .terminalDone, .runDone, .login, .welcome, .enabled: .arrival
+        case .saved, .created, .send, .accept, .cancel, .confirm, .postTask, .saveSummary, .checkpoint, .revertFiles, .taskDone, .callEnd, .guest, .call: .outcome
+        default: gesture == .tick ? .frequent : .navigation
+        }
+    }
+
+    /// Sounds heard many times a minute get three takes, so a repeat never sounds mechanical.
+    package var takes: Int { gesture == .tick || self == .send ? 3 : 1 }
+
+    /// A 16-bit stereo WAV of this cue as the layout would make it.
+    package func wave(_ layout: WorkspaceLayout, take: Int = 0) -> Data {
+        let seed = rawValue.utf8.reduce(UInt64(0xCBF2_9CE4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
+        let (left, right) = CueSynth.render(
+            notes.map { ($0.midi, $0.milliseconds) }, gesture: gesture, level: level, voice: .of(layout), seed: seed, take: take)
         var samples = [Int16]()
-        let rate = Double(Self.sampleRate)
-        let gain = pow(10.0, (priority == 0 ? -29 : [.send, .saved, .created, .postTask, .note, .saveSummary, .confirm].contains(self) ? -25 : -19) / 20)
-        for (midi, duration) in notes {
-            let count = Int(rate * duration / 1000)
-            let frequency = 440 * pow(2, (midi - 69) / 12)
-            for frame in 0..<count {
-                if midi == 0 { samples.append(0); continue }
-                let time = Double(frame) / rate
-                let remaining = Double(count - frame - 1) / rate
-                let envelope = min(1, time / 0.003, remaining / 0.012) * exp(-time * 9)
-                let angle = 2 * Double.pi * frequency * time
-                // A small, band-limited pulse with a quieter octave below it.
-                let pulse = sin(angle) + 0.24 * sin(3 * angle) + 0.10 * sin(5 * angle) + 0.06 * sin(7 * angle)
-                let soft = sin(angle / 2) - sin(angle * 1.5) / 9
-                let sample = (0.67 * pulse + 0.24 * soft) * envelope * gain
-                samples.append(Int16((sample * 32767).rounded()).littleEndian)
-            }
+        samples.reserveCapacity(left.count * 2)
+        for (a, b) in zip(left, right) {
+            samples.append(Int16((a * 32767).rounded()).littleEndian)
+            samples.append(Int16((b * 32767).rounded()).littleEndian)
         }
         var bytes = Data()
         func ascii(_ text: String) { bytes.append(contentsOf: text.utf8) }
@@ -165,10 +186,10 @@ package enum RetroCue: String, CaseIterable, Sendable {
         ascii("WAVEfmt ")
         word(UInt32(16))
         word(UInt16(1))
-        word(UInt16(1))
-        word(UInt32(Self.sampleRate))
-        word(UInt32(Self.sampleRate * 2))
         word(UInt16(2))
+        word(UInt32(CueSynth.sampleRate))
+        word(UInt32(CueSynth.sampleRate * 4))
+        word(UInt16(4))
         word(UInt16(16))
         ascii("data")
         word(size)

@@ -54,6 +54,11 @@ package enum ProjectPrompt {
         return nil
     }
 
+    /// A numbered choice in an agent's own menu is an answer, not a request.
+    package static func isChoice(_ visible: String) -> Bool {
+        visible.range(of: #"^\d{1,2}[.)]\s"#, options: .regularExpression) != nil
+    }
+
     package static func safeTitle(_ raw: String) -> String? {
         let text = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !text.isEmpty, text.utf8.count <= 6000, !text.hasPrefix("/"), !text.hasPrefix("!"),
@@ -161,6 +166,14 @@ extension ChannelStore {
                     AND state IN ('In progress','Needs review')
                     """, [.text(parts[parts.count - 1])] + scope)
             }
+        }
+    }
+
+    /// A restore point can be ready a moment after its request is recorded.
+    package func link(_ version: UUID, toTurn id: UUID, in project: RegisteredProject) throws {
+        try withProjectTasks(project) { db in
+            try db.execute("UPDATE project_tasks SET version=? WHERE project=? AND turn=? AND version IS NULL",
+                           [.text(version.uuidString), .text(project.path), .text(id.uuidString)])
         }
     }
 

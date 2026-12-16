@@ -17,18 +17,18 @@ struct WorkstationPortraitArt: View {
                 guard side > 0 else { return }
                 context.translateBy(x: size.width / 2, y: (size.height - side) / 2)
                 context.scaleBy(x: side / 100, y: side / 100)
-                let pigment = portrait.tint.map(Color.init(hex:)) ?? style.collaborationFill
+                let pigment = portrait.pigment(style)
                 let plate = HeadPlate(context: context, ink: style.ink, paper: style.terminal,
                                       pigment: pigment, side: side, variant: variant)
                 if variant == 0 || variant == 4 { plate.registration() }
                 if variant != 4 {
                     let person = portrait.person ?? .wave
                     let view = HeadProjection(yaw: variant == 0 ? 0 : yaw, pitch: variant == 0 ? 0 : pitch)
-                    plate.draw(person, view: view, eyes: portrait.eyes, openness: openness)
+                    plate.draw(person, view: view, mood: portrait.eyes.mood, openness: openness)
                 }
             }
             if variant == 4 {
-                PortraitHead(portrait: animal, style: style, openness: openness)
+                PortraitHead(portrait: animal, style: style, openness: openness, glance: yaw * 4)
             }
         }
     }
@@ -240,30 +240,75 @@ private struct HeadPlate {
                 ticks.addLine(to: CGPoint(x: sign * (mark.isMultiple(of: 3) ? 43 : 46), y: y))
             }
         }
-        stroke(ticks, pigment.opacity(0.70), hairline)
+        stroke(ticks, pigment.opacity(Light.strong), hairline)
         var axis = Path()
         axis.move(to: CGPoint(x: 0, y: 2))
         axis.addLine(to: CGPoint(x: 0, y: 98))
         axis.move(to: CGPoint(x: -46, y: 51))
         axis.addLine(to: CGPoint(x: 46, y: 51))
-        context.stroke(axis, with: .color(ink.opacity(0.48)), style: StrokeStyle(lineWidth: hairline, dash: [4, 2, 1, 2]))
+        context.stroke(axis, with: .color(ink.opacity(Light.half)), style: StrokeStyle(lineWidth: hairline, dash: [4, 2, 1, 2]))
     }
 
-    func draw(_ person: Subject, view: HeadProjection, eyes: AgentProfile.Portrait.Eyes, openness: CGFloat) {
+    func draw(_ person: Subject, view: HeadProjection, mood: PortraitMood, openness: CGFloat) {
         let form = HeadForm(person: person)
-        if person == .bun {
-            let p = view.project(Vertex(0, 13, -5))
-            dot(p, 12, ink)
-            dot(p, 11, pigment)
-            dot(p, 8, paper.opacity(0.55))
-            dot(p, 7, pigment)
-        }
+        if person == .bun { knot(view) }
         let sides = [-1.0, 1.0]
         for sign in sides where sign * view.sy >= 0 { ear(sign, view: view) }
         surface(form, view: view)
+        strands(form, view: view)
         headwear(form, view: view)
         for sign in sides where sign * view.sy < 0 { ear(sign, view: view) }
-        landmarks(form, view: view, eyes: eyes, openness: openness)
+        landmarks(form, view: view, mood: mood, openness: openness)
+    }
+
+    /// A tied knot: smaller than the crown it sits on, wound with hair and held by a band.
+    private func knot(_ view: HeadProjection) {
+        let p = view.project(Vertex(0, 9.5, -3))
+        let shape = Path(ellipseIn: CGRect(x: p.x - 9.5, y: p.y - 7.5, width: 19, height: 15))
+        context.fill(shape, with: .color(paper))
+        context.fill(shape, with: .color(pigment.opacity(Light.strong)))
+        var wound = Path()
+        for step in small ? [0.0] : [-0.5, 0, 0.5] {
+            wound.move(to: CGPoint(x: p.x - 8 + abs(step) * 4, y: p.y + 4 * step + 3))
+            wound.addQuadCurve(to: CGPoint(x: p.x + 8 - abs(step) * 4, y: p.y + 8 * step - 3),
+                               control: CGPoint(x: p.x, y: p.y + 9 * step - 5))
+        }
+        stroke(wound, ink, small ? outline * 0.8 : hairline * 1.5)
+        stroke(shape, ink, outline)
+        var band = Path()
+        band.move(to: CGPoint(x: p.x - 6, y: p.y + 8))
+        band.addQuadCurve(to: CGPoint(x: p.x + 6, y: p.y + 8), control: CGPoint(x: p.x, y: p.y + 10.5))
+        stroke(band, ink, outline * 2)
+    }
+
+    /// Locks drawn along the head, so a head of hair is not read as a cap.
+    private func strands(_ form: HeadForm, view: HeadProjection) {
+        guard form.person != .cap, form.person != .beanie else { return }
+        let (count, twist, reach): (Int, Double, Double) = switch form.person {
+        case .wave: (7, 0.95, 0.94)
+        case .curls: (9, 0.22, 0.6)
+        case .crop: (9, 0.12, 0.4)
+        case .bob: (7, 0.10, 0.9)
+        case .bun: (8, 0, 0.98)
+        default: (7, -0.7, 0.9)
+        }
+        var path = Path()
+        for index in 0..<(small ? count / 2 + 1 : count) {
+            let a = (Double(index) / Double(small ? count / 2 : count - 1) - 0.5) * 2.7
+            let base = form.hairline(a) - 1
+            var last: CGPoint?
+            for step in 0...8 {
+                let t = Double(step) / 8 * reach
+                // Pulled towards the knot, or combed to one side.
+                let angle = form.person == .bun ? a * (1 - 0.55 * t) : a + twist * t
+                let wave = form.person == .curls ? 0.16 * sin(t * 16 + Double(index)) : 0
+                let vertex = form.sample(angle + wave, base + (12 - base) * t)
+                let point = view.project(vertex)
+                if view.rotate(vertex).z > -2, let last { path.wire(last, point) }
+                last = point
+            }
+        }
+        stroke(path, ink.opacity(Light.strong), small ? outline * 0.9 : hairline * 1.5)
     }
 
     private func headwear(_ form: HeadForm, view: HeadProjection) {
@@ -289,7 +334,7 @@ private struct HeadPlate {
         band.closeSubpath()
         context.fill(band, with: .color(paper))
         context.fill(band, with: .color(pigment.opacity(brim ? 0.92 : 0.52)))
-        stroke(stitching, ink.opacity(0.65), hairline)
+        stroke(stitching, ink.opacity(Light.strong), hairline)
         stroke(band, ink, outline)
     }
 
@@ -299,8 +344,8 @@ private struct HeadPlate {
         ear.addLines([p(28, 48, 4), p(34, 46, 1), p(36, 49, -1), p(35, 57, -2),
                       p(32, 64, 0), p(28, 65, 2), p(27, 59, 4)])
         context.fill(ear, with: .color(paper))
-        context.fill(ear, with: .color(pigment.opacity(0.32)))
-        stroke(ear, ink.opacity(0.80), outline)
+        context.fill(ear, with: .color(pigment.opacity(Light.low)))
+        stroke(ear, ink.opacity(Light.full), outline)
         if !small {
             var concha = Path()
             concha.addLines([p(30, 53, 4), p(33, 50, 2), p(32, 56, 3), p(30, 58, 4)])
@@ -411,18 +456,17 @@ private struct HeadPlate {
         context.fill(body, with: .color(paper))
         context.fill(body, with: .color(pigment.opacity(variant == 3 ? 0.05 : 0.14)))
         context.fill(shade, with: .color(pigment.opacity(variant == 0 ? 0.23 : 0.14)))
-        context.fill(cap, with: .color(ink.opacity(0.16)))
+        context.fill(cap, with: .color(ink.opacity(Light.soft)))
         context.fill(cap, with: .color(pigment.opacity(variant == 3 ? 0.30 : 0.55)))
         stroke(longitudes, ink.opacity(variant == 0 ? 0.24 : 0.42), hairline)
         stroke(latitudes, pigment.opacity(variant == 0 ? 0.35 : 0.87), hairline * (variant == 3 && (side > 90 || small) ? 1.85 : 1.25))
         stroke(accents, ink.opacity(variant < 2 ? 0.26 : 0.84), hairline * (variant < 2 ? 1 : 1.8))
         context.fill(specks, with: .color(ink))
-        stroke(rim, ink.opacity(0.85), outline * 0.8)
+        stroke(rim, ink.opacity(Light.full), outline * 0.8)
         stroke(silhouette, ink.opacity(variant == 3 ? 0.42 : 0.92), outline)
     }
 
-    private func landmarks(_ form: HeadForm, view: HeadProjection,
-                           eyes: AgentProfile.Portrait.Eyes, openness: CGFloat) {
+    private func landmarks(_ form: HeadForm, view: HeadProjection, mood: PortraitMood, openness: CGFloat) {
         func p(_ x: Double, _ y: Double) -> CGPoint { view.project(form.feature(x, y)) }
         func line(_ points: [CGPoint], _ color: Color, _ width: CGFloat) {
             var path = Path()
@@ -430,55 +474,69 @@ private struct HeadPlate {
             stroke(path, color, width)
         }
 
+        let grow = small ? 1.3 : 1.08
         for sign in [-1.0, 1.0] {
             func at(_ x: Double, _ y: Double) -> CGPoint { p(sign * x, y) }
             let turn = view.sy * sign
-            let lift = form.browLift + (sign > 0 && form.person == .wave ? 1.7 : 0)
+            let cocked = mood.frown == 0 && sign > 0 && form.person == .wave ? 1.7 : 0
+            let lift = form.browLift * 0.5 + cocked + mood.brow * 3.2
             if turn < 0.78 {
                 // A tapered brow, separate eyelids and a cut-out sclera stay legible over the grid.
+                let drop = mood.frown * 4.5
                 var brow = Path()
-                brow.addLines([at(5, 45 - lift), at(15, 42 - lift), at(20, 42 - lift),
-                               at(24, 45 - lift), at(17, 44 - lift), at(6, 47 - lift)])
+                brow.addLines([at(5, 45 - lift + drop), at(15, 42 - lift + drop * 0.35), at(20, 42 - lift),
+                               at(24, 45 - lift - drop * 0.1), at(17, 44.6 - lift + drop * 0.35), at(6, 47.5 - lift + drop)])
                 context.fill(brow, with: .color(ink))
-                stroke(brow, ink, small ? 1.3 : 0.5)
+                stroke(brow, ink, small ? 1.8 : 0.7)
 
-                let h = Double(openness) * (eyes == .bars ? 1.26 : 1)
-                let corner = at(6, 52), outer = at(21, 50)
+                let shut = mood.shut || openness * mood.lids < 0.18
+                let h = Double(openness) * mood.lids * grow
+                let corner = at(5.5, 52.4), outer = at(21.5, 50.6 - mood.frown)
                 var eyelid = Path()
                 eyelid.move(to: corner)
-                eyelid.addCurve(to: outer, control1: at(10, 51 - h * 4), control2: at(15, 50 - h * 4))
-                if h < 0.18 || eyes == .arcs {
-                    stroke(eyelid, ink, outline * 1.5)
+                if shut {
+                    let arch = mood.shut ? 8.5 * grow : 0.5
+                    eyelid.addCurve(to: outer, control1: at(10, 52 - arch), control2: at(16, 51 - arch))
+                    stroke(eyelid, ink, outline * (small ? 1.9 : 1.6))
                 } else {
-                    eyelid.addCurve(to: corner, control1: at(17, 51 + h * 4), control2: at(10, 52 + h * 3))
+                    eyelid.addCurve(to: outer, control1: at(10, 51 - h * 4.4 + mood.frown * 2.4), control2: at(15, 50 - h * 4.4))
+                    eyelid.addCurve(to: corner, control1: at(17, 51 + h * 4.2), control2: at(10, 52 + h * 3.4))
                     context.fill(eyelid, with: .color(paper))
-                    stroke(eyelid, ink, outline)
-                    let iris = at(13, 50.9)
-                    let r = max(small ? 3.2 : 2.6, 3.2 - turn * 1.6)
+                    let iris = at(13 + sign * view.sy * 2, 50.9)
+                    let r = max(small ? 3.7 : 3, 3.5 - turn * 1.6) * (mood.lids > 1 ? 1.12 : 1)
                     var clipped = context
                     clipped.clip(to: eyelid)
-                    let width = r * (eyes == .bars ? 0.55 : 1)
-                    let disk = Path(ellipseIn: CGRect(x: iris.x - width, y: iris.y - r, width: 2 * width, height: 2 * r))
+                    let disk = Path(ellipseIn: CGRect(x: iris.x - r, y: iris.y - r, width: 2 * r, height: 2 * r))
                     clipped.fill(disk, with: .color(ink))
-                    if eyes == .loops {
-                        let spot = CGRect(x: iris.x - r * 0.48, y: iris.y - r * 0.48, width: r * 0.96, height: r * 0.96)
-                        clipped.stroke(Path(ellipseIn: spot), with: .color(paper), lineWidth: max(0.75, hairline))
+                    if mood.lids > 1 {
+                        let spot = CGRect(x: iris.x - r * 0.52, y: iris.y - r * 0.52, width: r * 1.04, height: r * 1.04)
+                        clipped.stroke(Path(ellipseIn: spot), with: .color(paper), lineWidth: max(0.85, hairline))
+                    } else if !small {
+                        clipped.fill(Path(ellipseIn: CGRect(x: iris.x - r * 0.55, y: iris.y - r * 0.6, width: r * 0.55, height: r * 0.55)), with: .color(paper))
+                    }
+                    stroke(eyelid, ink, outline)
+                    // A heavier upper lid gives the eye its direction. It comes lower to say half closed.
+                    if mood.lids <= 1 {
+                        var lid = Path()
+                        lid.move(to: corner)
+                        lid.addCurve(to: outer, control1: at(10, 51 - h * 4.4 + mood.frown * 2.4), control2: at(15, 50 - h * 4.4))
+                        stroke(lid, ink, outline * 1.8)
                     }
                 }
                 if !small {
-                    line([at(9, 55), at(14, 56), at(19, 54)], ink.opacity(0.58), hairline)
-                    line([at(22, 54), at(25, 59), at(18, 65), at(14, 71)], ink.opacity(0.58), hairline)
+                    line([at(9, 56), at(14, 57), at(19, 55)], ink.opacity(Light.half), hairline)
+                    line([at(22, 54), at(25, 59), at(18, 65), at(14, 71)], ink.opacity(Light.half), hairline)
                 }
             }
             if turn < 0.28 {
-                line([at(4, 48), at(3, 55), at(4, 61), at(6, 62)], ink.opacity(0.73), outline * 0.82)
+                line([at(4, 48), at(3, 55), at(4, 61), at(6, 62)], ink.opacity(Light.strong), outline * 0.82)
                 line([at(7, 64), at(7, 66), at(4, 66), at(2, 67.5)], ink, outline)
             }
             if variant == 0 && !small {
                 let temple = at(25, 39)
                 let jaw = at(19, 81)
-                line([temple, CGPoint(x: sign * 39, y: 25), CGPoint(x: sign * 44, y: 25)], ink.opacity(0.65), hairline)
-                line([jaw, CGPoint(x: sign * 31, y: 89), CGPoint(x: sign * 40, y: 89)], ink.opacity(0.65), hairline)
+                line([temple, CGPoint(x: sign * 39, y: 25), CGPoint(x: sign * 44, y: 25)], ink.opacity(Light.strong), hairline)
+                line([jaw, CGPoint(x: sign * 31, y: 89), CGPoint(x: sign * 40, y: 89)], ink.opacity(Light.strong), hairline)
                 for anchor in [temple, jaw] {
                     dot(anchor, 1.7, ink)
                     dot(anchor, 1, paper)
@@ -486,15 +544,33 @@ private struct HeadPlate {
             }
         }
         line([p(-2, 67), p(0, 68), p(2, 67)], ink, outline)
-        let smile: Double = form.person == .wave || form.person == .curls ? 2.8 : 0.8
-        let left = p(-12, 76 - smile), right = p(12, 76 - smile)
-        var lips = Path()
-        lips.addLines([left, p(-4, 73), p(0, 74), p(4, 73), right, p(6, 79), p(0, 80), p(-6, 79)])
-        context.fill(lips, with: .color(paper))
-        context.fill(lips, with: .color(pigment.opacity(0.55)))
-        stroke(lips, ink.opacity(0.66), hairline)
-        line([left, p(-5, 76), p(0, 75.5), p(5, 76), right], ink, outline * 1.35)
-        if !small { line([p(-6, 82), p(0, 83), p(6, 82)], ink.opacity(0.58), hairline) }
+        let corner = 76 - mood.smile * 4.5
+        if mood.parted > 0.5 {
+            let grin = mood.smile > 0.5
+            let w = grin ? 13.0 : 5.5, depth = grin ? 10.0 : 8.0
+            var lips = Path()
+            lips.move(to: p(-w, corner))
+            lips.addQuadCurve(to: p(w, corner), control: p(0, grin ? 77 : 69))
+            lips.addQuadCurve(to: p(-w, corner), control: p(0, corner + depth * 1.9))
+            context.fill(lips, with: .color(ink))
+            if grin {
+                var teeth = Path()
+                teeth.move(to: p(-w * 0.82, corner + 1.4))
+                teeth.addQuadCurve(to: p(w * 0.82, corner + 1.4), control: p(0, 78))
+                teeth.addQuadCurve(to: p(-w * 0.82, corner + 1.4), control: p(0, corner + depth))
+                context.fill(teeth, with: .color(paper))
+            }
+            stroke(lips, ink, outline)
+        } else {
+            let left = p(-12, corner), right = p(12, corner - (mood.frown > 0 ? 1 : 0))
+            var lips = Path()
+            lips.addLines([left, p(-4, 73.4), p(0, 74.2), p(4, 73.4), right, p(6, 79), p(0, 80), p(-6, 79)])
+            context.fill(lips, with: .color(paper))
+            context.fill(lips, with: .color(pigment.opacity(Light.half)))
+            if !small { stroke(lips, ink.opacity(Light.strong), hairline) }
+            line([left, p(-5, 76.4), p(0, 76.2), p(5, 76.4), right], ink, outline * (small ? 1.7 : 1.35))
+        }
+        if !small { line([p(-6, 84.5), p(0, 85.5), p(6, 84.5)], ink.opacity(Light.half), hairline) }
     }
 }
 

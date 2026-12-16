@@ -69,7 +69,7 @@ struct FourSpaceProbe {
         }
         let report = """
         Four independent zsh PTYs remained open and idle. Only the active Space was visible.
-        Foreloop process peak RSS: \(String(format: "%.1f", peak)) MiB over five samples.
+        Foreloop peak memory footprint: \(String(format: "%.1f", peak)) MiB over five samples.
         Foreground samples with the workspace key and visible: \(foregroundSamples) of \(readings.count).
         The additional Spaces ran fixture shells. No agent prompts were sent.
         """

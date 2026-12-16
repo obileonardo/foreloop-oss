@@ -17,7 +17,7 @@ import Testing
 
     let solidNames = Set(try FileManager.default.contentsOfDirectory(atPath: capsaSolid.path).filter { $0.hasSuffix(".png") })
     let lineNames = Set(try FileManager.default.contentsOfDirectory(atPath: capsaLine.path).filter { $0.hasSuffix(".png") })
-    #expect(solidNames.count == 52)
+    #expect(solidNames.count == 56)
     #expect(solidNames.isSuperset(of: ["agents.png", "channels.png", "agent-activity.png", "local-call.png"]))
     #expect(solidNames == lineNames)
 
@@ -107,7 +107,7 @@ import Testing
     let fm = FileManager.default
     let inventory = Set(try fm.contentsOfDirectory(atPath: glyphs.appendingPathComponent("solid").path)
         .filter { $0.hasSuffix(".png") }.map { String($0.dropLast(4)) })
-    #expect(inventory.count == 52)
+    #expect(inventory.count == 56)
     var solid = [String: Data]()
     for treatment in ["solid", "line"] {
         let bundled = glyphs.appendingPathComponent("workstation/\(treatment)")

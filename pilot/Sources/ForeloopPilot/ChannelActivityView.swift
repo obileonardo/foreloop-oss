@@ -22,26 +22,26 @@ struct ChannelActivityView: View {
         let live = active
         let latest = tickets.compactMap { runs[$0.id] }.max { $0.started < $1.started }
         if latest != nil || result != nil || !claims.isEmpty {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Gap.close) {
                 Button { expanded.toggle() } label: {
-                    HStack(spacing: 6) {
-                        if !live.isEmpty { Circle().fill(style.accent).frame(width: 6, height: 6) }
+                    HStack(spacing: Gap.close) {
+                        if !live.isEmpty { CapsaGlyph(icon: .play, size: style.glyphs.inline).accessibilityHidden(true) }
                         Text(InterfaceLanguage.text("Activity"))
-                            .font(style.uiFont(size: 12, weight: .semibold))
-                        Spacer(minLength: 3)
+                            .font(style.uiFont(.text, weight: .semibold))
+                        Spacer(minLength: Gap.hair)
                         if !live.isEmpty {
                             Text(InterfaceLanguage.format("%@ open", String(live.count)))
-                                .font(style.monoFont(size: 10))
+                                .font(style.monoFont(.label))
                         } else if let latest {
                             Text(InterfaceLanguage.text(latest.state.rawValue))
-                                .font(style.uiFont(size: 10)).foregroundStyle(style.secondary).lineLimit(1)
+                                .font(style.uiFont(.label)).foregroundStyle(style.secondary).lineLimit(1)
                         }
-                        CapsaGlyph(icon: expanded ? .chevron : .chevronRight, style: style.look.icons, size: 11, layout: style.layout)
+                        CapsaGlyph(icon: expanded ? .chevron : .chevronRight, size: style.glyphs.inline).foregroundStyle(style.secondary)
                             .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 24).contentShape(Rectangle())
+                    .frame(minHeight: Height.small).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).surfaceFocusRing(style)
+                .buttonStyle(WorkspaceBareStyle())
                 .accessibilityValue(InterfaceLanguage.text(expanded ? "Expanded" : "Collapsed"))
                 if expanded {
                     ForEach(live) { ticket in
@@ -73,7 +73,7 @@ struct ChannelActivityView: View {
                             paths(edit.paths)
                         }
                         if let usage = result.usage {
-                            HStack(spacing: 12) {
+                            HStack(spacing: Gap.inside) {
                                 counter("Input tokens", usage.inputTokens)
                                 counter("Output tokens", usage.outputTokens)
                             }
@@ -83,26 +83,22 @@ struct ChannelActivityView: View {
                     }
                 }
             }
-            .font(style.uiFont(size: 11.5))
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .font(style.uiFont(.text))
+            .padding(.horizontal, Gap.inside).padding(.vertical, Gap.tight)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(style.elevated, in: .rect(cornerRadius: style.controlRadius))
-            .overlay(alignment: .leading) {
-                Rectangle().fill(live.isEmpty ? style.border : style.accent).frame(width: 2)
-            }
+            .background { if !live.isEmpty { style.controlOutline.fill(style.selectTint) } }
+            .overlay { style.controlOutline.strokeBorder(style.quietRule, lineWidth: LineWeight.rule).allowsHitTesting(false) }
         }
     }
 
     private func label(_ key: String) -> some View {
-        Text(InterfaceLanguage.text(key).uppercased())
-            .font(style.monoFont(size: 10, weight: .semibold)).foregroundStyle(style.secondary)
-            .accessibilityAddTraits(.isHeader)
+        FieldLabel(key).accessibilityAddTraits(.isHeader)
     }
 
     private func counter(_ key: String, _ number: Int) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Gap.hair) {
             label(key)
-            Text(verbatim: number.formatted()).font(style.monoFont(size: 13, weight: .semibold))
+            Text(verbatim: number.formatted()).font(style.monoFont(.text, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.78)
         }
         .accessibilityElement(children: .combine)
@@ -110,7 +106,7 @@ struct ChannelActivityView: View {
 
     private func paths(_ list: [String]) -> some View {
         ForEach(list, id: \.self) { path in
-            Text(verbatim: path).font(style.monoFont(size: 11)).lineLimit(1)
+            Text(verbatim: path).font(style.monoFont(.label)).lineLimit(1)
                 .truncationMode(.middle).help(path).textSelection(.enabled)
         }
     }

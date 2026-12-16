@@ -20,14 +20,7 @@ struct WorkspacePages: View {
                         .id(project.id)
                         .pageVisible(page == .channels)
                 } else if page == .channels {
-                    VStack(spacing: 18) {
-                        SurfaceTitle(InterfaceLanguage.text("Channels"), style: style, icon: .channels)
-                        Text(InterfaceLanguage.text("Open a project to create or view its Channels."))
-                        Button(InterfaceLanguage.text("Open Project") + "…") {
-                            model.workspaceSheet = nil
-                            model.chooseProjectFolder()
-                        }
-                    }
+                    projectNeeded(.channels, title: "Channels", message: "Open a project to create or view its Channels.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onExitCommand { model.workspaceSheet = nil }
                 }
@@ -37,16 +30,7 @@ struct WorkspacePages: View {
                     ProjectWorkView(model: model, tracker: model.projectWork, project: project, style: style)
                         .id(project.id).pageVisible(page == .projectWork)
                 } else if page == .projectWork {
-                    VStack(spacing: 18) {
-                        WorkspaceIllustration(style: style, agents: [], icon: .layers)
-                        SurfaceTitle(InterfaceLanguage.text("Project Work"), style: style, icon: .layers)
-                            .frame(maxWidth: 320)
-                        Text(InterfaceLanguage.text("Open a project folder to see its tasks and versions."))
-                        Button(InterfaceLanguage.text("Open Project") + "…") {
-                            model.workspaceSheet = nil
-                            model.chooseProjectFolder()
-                        }
-                    }
+                    projectNeeded(.layers, title: "Work", message: "Open a project folder to see its tasks and versions.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onExitCommand { model.workspaceSheet = nil }
                 }
@@ -61,6 +45,15 @@ struct WorkspacePages: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(WorkspacePageFrame(model: model, style: style))
+    }
+
+    private func projectNeeded(_ icon: WorkspaceIcon, title: String, message: String) -> some View {
+        WorkspaceEmpty(icon: icon, title: title, message: message) {
+            WorkspaceButton("Open Project…", icon: .folder, role: .primary) {
+                model.workspaceSheet = nil
+                model.chooseProjectFolder()
+            }
+        }
     }
 }
 

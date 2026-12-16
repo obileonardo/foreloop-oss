@@ -16,11 +16,15 @@ final class SpaceRuntime: Identifiable, ObservableObject {
         case ready = "Ready"
         case starting = "Starting"
         case open = "Open"
+        case finished = "Finished"
+        case failed = "Failed"
 
         /// The state in plain words for headers: what the person can do about it, not the PTY's state.
         var label: String {
             switch self {
             case .open: InterfaceLanguage.text("Running")
+            case .finished: InterfaceLanguage.text("Finished")
+            case .failed: InterfaceLanguage.text("Failed")
             case .starting: InterfaceLanguage.text("Starting")
             case .ready: InterfaceLanguage.text("Not started")
             case .unavailable: InterfaceLanguage.text("Not installed")
@@ -48,6 +52,8 @@ final class SpaceRuntime: Identifiable, ObservableObject {
     /// The panes whose agent is working on a prompt the person sent: from Claude's prompt hook to its turn's end
     /// (#98). Severance's Bins lid stays shut while any is.
     @Published private(set) var turnPanes: Set<UUID> = []
+    /// Panes whose program ended by itself, and how. Their last screen stays until a key closes it.
+    @Published private(set) var ended: [UUID: PaneOutcome] = [:]
     /// Prompts sent in this Space, counted so its Bins lid can show each one dropping in.
     @Published private(set) var promptsSent = 0
     private var lastPromptDropAt: Date?
@@ -58,6 +64,9 @@ final class SpaceRuntime: Identifiable, ObservableObject {
     private var terminalObservations: Set<AnyCancellable> = []
     private var commandObservations: [UUID: AnyCancellable] = [:]
     private var directoryObservations: [UUID: AnyCancellable] = [:]
+    private var titleObservations: [UUID: AnyCancellable] = [:]
+    /// What runs in each pane, by its terminal's own title. Kept only while the pane is open.
+    @Published private(set) var programs: [UUID: String] = [:]
     var onWorkspaceChange: (() -> Void)?
 
     nonisolated var id: String { definition.id }
@@ -99,12 +108,19 @@ final class SpaceRuntime: Identifiable, ObservableObject {
 
     var terminalStatus: TerminalStatus {
         // A terminal can run before the CLI is installed: its own install command, for example.
-        guard terminalState != nil else { return resolution.isInstalled ? .ready : .unavailable }
+        guard let pane = activePane else { return resolution.isInstalled ? .ready : .unavailable }
+        if let outcome = ended[pane.id] { return outcome == .finished ? .finished : .failed }
         return hasTerminalGrid ? .open : .starting
     }
 
-    /// A session is running in this Space: at least one terminal pane is open.
-    var isRunning: Bool { !panes.isEmpty }
+    /// A session is running in this Space: at least one terminal pane is open and its program has not ended.
+    var isRunning: Bool { panes.contains { ended[$0.id] == nil } }
+
+    func end(_ pane: UUID, _ outcome: PaneOutcome) {
+        guard panes.contains(where: { $0.id == pane }) else { return }
+        ended[pane] = outcome
+        endTurn(in: pane)
+    }
 
     init(definition: SpaceDefinition, resolution: CLIResolution) {
         self.definition = definition
@@ -132,6 +148,14 @@ final class SpaceRuntime: Identifiable, ObservableObject {
             activeTabID = tab.id
         }
         observeTerminal()
+        // The engine publishes a title before it stores it, and agents turn a mark in theirs several times a second, so
+        // only a change of the words reaches the tabs.
+        let known = [definition.name, definition.id, (resolution.binaryPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")]
+        titleObservations[pane.id] = pane.state.$title.map { TerminalTab.program(inTitle: $0, ignoring: known) }.removeDuplicates()
+            .sink { [weak self, id = pane.id] in
+                guard let self, programs[id] != $0 else { return }
+                programs[id] = $0
+            }
         directoryObservations[pane.id] = pane.state.$workingDirectory.dropFirst().removeDuplicates().sink { [weak self] _ in
             // Tab titles and previews also observe panes outside the selected tab.
             self?.objectWillChange.send()
@@ -201,8 +225,11 @@ final class SpaceRuntime: Identifiable, ObservableObject {
         for id in ids {
             paneButtons[id] = nil
             paneSignals[id] = nil
+            ended[id] = nil
             commandObservations[id] = nil
             directoryObservations[id] = nil
+            titleObservations[id] = nil
+            programs[id] = nil
         }
         let previousPaneID = activePane?.id
         let previousTabIndex = activeTabIndex ?? 0
@@ -294,8 +321,8 @@ enum WorkspaceSheet: String, Identifiable {
     case sessionSummary, commandCardDelivery
     case history, usageHistory, search, commandPalette, handoff, projectContext, projectMemory, filePreview
     case skillLibrary, customSpace, commandActivity, projectOverview, projectTimeline, projectTranscripts, newProject
-    case globalRules, platformAccounts, mcpInventory, lookFile, workspaceExport, diagnostics, agents, channels, approvals, setup
-    case exploreAgents, installCLI, spacePairPicker, agentActivity, projectWork
+    case globalRules, platformAccounts, mcpInventory, lookFile, workspaceExport, diagnostics, agents, channels, setup
+    case installCLI, spacePairPicker, agentActivity, projectWork, remoteHosts
     var id: Self { self }
     var dismissesOnOutsideClick: Bool {
         switch self {
@@ -337,7 +364,7 @@ struct HandoffDraft {
 
 @MainActor
 final class PilotModel: ObservableObject {
-    let calls = LocalCallWindows()
+    let calls = LocalCalls()
     let channelVoice = ChannelDictation()
     /// Reads a Space's plan usage from its CLI: the Space's ID and the CLI's path.
     typealias UsageReader = @Sendable (String, String) async -> UsageSample?
@@ -426,6 +453,9 @@ final class PilotModel: ObservableObject {
     }
     @Published private(set) var agentRoster = AgentRoster()
     @Published private(set) var agentError: String?
+    /// Not published: only the open editor shows them, and it would redraw the window for every letter.
+    var agentDrafts = AgentDrafts()
+    var channelPageDrafts: [RegisteredProject.ID: ChannelDraft] = [:]
     @Published private(set) var settingsError: String? {
         didSet { if let settingsError { diagnostics.append(category: "Settings", message: settingsError) } }
     }
@@ -435,14 +465,37 @@ final class PilotModel: ObservableObject {
         didSet {
             if workspaceSheet != oldValue, !loadingWorkspace {
                 if let cue = workspaceSheet?.cue { InterfaceSounds.shared.play(cue) }
-                else if workspaceSheet == nil, oldValue?.isPage == true { InterfaceSounds.shared.play(.back) }
+                else if workspaceSheet != nil { InterfaceSounds.shared.play(.explore) }
+                else { InterfaceSounds.shared.play(oldValue?.isPage == true ? .back : .dismissPicker) }
             }
             if workspaceSheet != nil && showSpaceOverview { closeSpaceOverview() }
             if workspaceSheet == nil, sessionSummaries.current != nil {
                 DispatchQueue.main.async { [weak self] in self?.presentNextSummary() }
             }
+            let wasCovered = oldValue?.isPage == true || pageBehind != nil
+            if let workspaceSheet {
+                pageUnderWindow = nil
+                if workspaceSheet.isPage { pageBehind = nil }
+                else if let oldValue, oldValue.isPage { pageBehind = oldValue }
+            } else { pageBehind = nil }
+            let isCovered = workspaceSheet?.isPage == true || pageBehind != nil
+            if isCovered != wasCovered { syncRenderers() }
             updateDropTargets()
         }
+    }
+    /// The page a dialog opened over. Closing the dialog uncovers it.
+    @Published private(set) var pageBehind: WorkspaceSheet?
+    /// The page Settings or Looks opened from, to go back to.
+    private var pageUnderWindow: WorkspaceSheet?
+    /// The page in view, with or without a dialog over it.
+    var page: WorkspaceSheet? { workspaceSheet?.isPage == true ? workspaceSheet : pageBehind }
+
+    /// Closes the dialog and goes back to whatever it opened over.
+    func closeSheet() { workspaceSheet = pageBehind }
+
+    /// Opens what a palette command opens over the page it was called from.
+    func keepPage(_ page: WorkspaceSheet?) {
+        if let sheet = workspaceSheet, !sheet.isPage, pageBehind == nil { pageBehind = page }
     }
     @Published private(set) var handoffProject: RegisteredProject?
     @Published private(set) var handoffDraft: HandoffDraft?
@@ -529,6 +582,7 @@ final class PilotModel: ObservableObject {
     @Published var look: WorkspaceLook {
         didSet {
             guard look != oldValue else { return }
+            InterfaceSounds.shared.layout = workspaceLayout
             var previousAppearance = oldValue
             previousAppearance.layout = look.layout
             previousAppearance.siloTheme = look.siloTheme
@@ -552,7 +606,7 @@ final class PilotModel: ObservableObject {
     }
     @Published private(set) var find: TerminalFind?
 
-    @Published var memoryMegabytes: Double = 0
+    var memoryMegabytes: Double = 0
     /// Pastes waiting for approval: the one asked about now, then the rest in the order they came (#75).
     @Published private(set) var pasteApprovals = ApprovalQueue<PendingPastePrompt>()
     /// The paste being asked about now.
@@ -609,6 +663,9 @@ final class PilotModel: ObservableObject {
     }
     /// Each agent session's attention relay, by pane (D-046).
     private var attentionRelays: [UUID: AttentionRelay] = [:]
+    /// The conversation each agent pane is in, as its agent last said. A pane whose agent says nothing has no entry.
+    var conversations: [UUID: PaneConversation] = [:]
+    private var grokSharesService = false
     /// Watches each relay's folder, so a signal reaches its Space as it lands rather than at the next refresh.
     private var attentionWatches: [UUID: AttentionRelayWatch] = [:]
     /// Antigravity panes last seen working: their next idle means they finished.
@@ -712,35 +769,35 @@ final class PilotModel: ObservableObject {
     }
     var activeMeterSource: String? {
         switch activeSpaceID {
-        case SpaceBar.permanentID: activeMemory == nil ? nil : "This Mac"
+        case SpaceBar.permanentID: activeMemory == nil ? nil : InterfaceLanguage.text("This Mac")
         case "codex": activeUsage == nil ? nil : "Codex"
-        case "claude": activeUsage == nil && activeContext?.usedPercent == nil ? nil : "Claude status line"
+        case "claude": activeUsage == nil && activeContext?.usedPercent == nil ? nil : InterfaceLanguage.text("Claude status line")
         case "grok": activeUsage == nil ? nil : "grok usage"
         case "antigravity":
             activeUsage == nil && activeContext?.usedPercent == nil ? nil
-                : antigravityUsageFromCommand ? "agy usage, group nearest limit" : "Antigravity status line"
+                : antigravityUsageFromCommand ? InterfaceLanguage.text("agy usage, group nearest limit") : InterfaceLanguage.text("Antigravity status line")
         default: nil
         }
     }
     /// Why the active Space shows no readings, in one line; nil once it has one.
     var meterAbsenceNote: String? {
         if activeSpaceID == SpaceBar.permanentID {
-            return activeMemory == nil ? "This Mac’s memory reading isn’t available right now." : nil
+            return activeMemory == nil ? InterfaceLanguage.text("This Mac’s memory reading isn’t available right now.") : nil
         }
         guard activeUsage == nil, activeContext?.usedPercent == nil else { return nil }
         return switch activeSpaceID {
         case "codex", "antigravity": usageRefreshFailed
-            ? "\(activeSpace.definition.name) didn’t return a usage reading. Try refreshing again."
-            : isRefreshingUsage ? "Reading \(activeSpace.definition.name) usage…"
-            : "\(activeSpace.definition.name) usage appears after you refresh it."
+            ? InterfaceLanguage.format("%@ didn’t return a usage reading. Try refreshing again.", activeSpace.definition.name)
+            : isRefreshingUsage ? InterfaceLanguage.format("Reading %@ usage…", activeSpace.definition.name)
+            : InterfaceLanguage.format("%@ usage appears after you refresh it.", activeSpace.definition.name)
         case "grok": usageRefreshFailed
-            ? "Grok didn’t return a usage reading. It needs Grok’s background service; try refreshing again."
-            : isRefreshingUsage ? "Reading Grok usage…" : "Grok usage appears after you refresh it."
+            ? InterfaceLanguage.text("Grok didn’t return a usage reading. It needs Grok’s background service; try refreshing again.")
+            : isRefreshingUsage ? InterfaceLanguage.text("Reading Grok usage…") : InterfaceLanguage.text("Grok usage appears after you refresh it.")
         case "claude": useClaudeContext
-            ? "Claude Code reports usage through its status line once a session is running."
-            : "Claude Code reports usage when you start it with usage and context meters on."
-        case "gemini": "Gemini CLI doesn’t report usage to Foreloop. Run /stats in Gemini to see its quota."
-        default: "\(activeSpace.definition.name) doesn’t report usage to Foreloop."
+            ? InterfaceLanguage.text("Claude Code reports usage through its status line once a session is running.")
+            : InterfaceLanguage.text("Claude Code reports usage when you start it with usage and context meters on.")
+        case "gemini": InterfaceLanguage.text("Gemini CLI doesn’t report usage to Foreloop. Run /stats in Gemini to see its quota.")
+        default: InterfaceLanguage.format("%@ doesn’t report usage to Foreloop.", activeSpace.definition.name)
         }
     }
 
@@ -748,11 +805,11 @@ final class PilotModel: ObservableObject {
     var meterAbsenceShort: String? {
         guard meterAbsenceNote != nil else { return nil }
         return switch activeSpaceID {
-        case SpaceBar.permanentID: "No memory reading"
+        case SpaceBar.permanentID: InterfaceLanguage.text("No memory reading")
         case "codex", "grok", "antigravity":
-            usageRefreshFailed ? "Refresh failed" : isRefreshingUsage ? "Reading usage" : "Refresh for usage"
-        case "claude": claudeContext != nil ? "No quota yet" : useClaudeContext ? "Start for usage" : "Meters off"
-        default: "Usage not reported"
+            InterfaceLanguage.text(usageRefreshFailed ? "Refresh failed" : isRefreshingUsage ? "Reading usage" : "Refresh for usage")
+        case "claude": InterfaceLanguage.text(claudeContext != nil ? "No quota yet" : useClaudeContext ? "Start for usage" : "Meters off")
+        default: InterfaceLanguage.text("Usage not reported")
         }
     }
 
@@ -878,12 +935,15 @@ final class PilotModel: ObservableObject {
 
         reloadTerminalSettings()
         if let file = agentRosterURL, FileManager.default.fileExists(atPath: file.path) {
-            do { agentRoster = try AgentRoster.read(from: file) }
-            catch {
+            do {
+                agentRoster = try AgentRoster.read(from: file)
+                agentError = damagedAgents
+            } catch {
                 canWriteAgentRoster = false
                 agentError = "Couldn’t read the saved agent roster."
             }
         }
+        InterfaceSounds.shared.layout = workspaceLayout
         loadWorkspaceImage()
         applyLiveTheme()
         if !restoreSavedShellWorkspace() { startSpace(id: "shell") }
@@ -977,7 +1037,9 @@ final class PilotModel: ObservableObject {
     func swapSpaceSides() {
         guard canChangeSpacePair, var pair = spacePair else { return }
         pair.swapSides()
-        if saveSpacePair(pair) { syncSurfaceVisibility() }
+        guard saveSpacePair(pair) else { return }
+        syncSurfaceVisibility()
+        InterfaceSounds.shared.play(.split)
     }
 
     /// Shared by the terminal slot and the Roadster's rulers while the divider is being dragged.
@@ -996,6 +1058,7 @@ final class PilotModel: ObservableObject {
     func closeSpacePair() {
         guard canChangeSpacePair, spacePair != nil, saveSpacePair(nil) else { return }
         syncSurfaceVisibility()
+        InterfaceSounds.shared.play(.fold)
     }
 
     private func saveSpacePair(_ pair: SpacePair?) -> Bool {
@@ -1006,7 +1069,7 @@ final class PilotModel: ObservableObject {
 
     private func restoreSpacePair() {
         guard let saved = terminalSettings.spacePair else { return }
-        let available = spaces.filter { isInBar($0.id) && ($0.resolution.isInstalled || $0.isRunning) }.map(\.id)
+        let available = spaces.filter { isInBar($0.id) && ($0.resolution.isInstalled || !$0.panes.isEmpty) }.map(\.id)
         if saved.isValid && available.contains(saved.left) && available.contains(saved.right) {
             selectSpace(id: saved.focused)
         } else if saveSpacePair(nil) {
@@ -1099,7 +1162,7 @@ final class PilotModel: ObservableObject {
     func restorePaneFocus() {
         guard let id = previewReturnPane else { return }
         previewReturnPane = nil
-        guard tabPreview == nil, canChangeSpacePair, openWindows.isEmpty, find == nil,
+        guard tabPreview == nil, canChangeSpacePair, terminalIsFree, find == nil,
               activeSpace.activeTab?.layout.paneIDs.contains(id) == true else { return }
         focusPane(id)
     }
@@ -1111,9 +1174,17 @@ final class PilotModel: ObservableObject {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window = event.window, window.openModal == nil,
                   !(window === self.quickPanel ? self.confirmation?.quick == true
-                      : self.workspaceSheet != nil || self.confirmation?.quick == false),
+                      : (self.workspaceSheet.map { !$0.isPage } ?? false) || self.confirmation?.quick == false),
                   (window === self.quickPanel || self.spaces.contains(where: { $0.panes.contains { $0.state.attachedPlatformView?.window === window } }))
             else { return event }
+            let onPage = window !== self.quickPanel && self.workspaceSheet != nil
+            if onPage {
+                guard let pressed = TerminalShortcut(event: event),
+                      let command = WorkspaceCommand.allCases.first(where: { $0.place != nil && self.shortcut($0).usesSameKeys(as: pressed) })
+                else { return event }
+                if !event.isARepeat { DispatchQueue.main.async { [weak self] in if let self { command.perform(in: self) } } }
+                return nil
+            }
             if window !== self.quickPanel {
                 if self.activeSpace.draggingPane != nil && event.keyCode == UInt16(kVK_Escape) {
                     self.activeSpace.cancelPaneDrag()
@@ -1125,7 +1196,7 @@ final class PilotModel: ObservableObject {
                 DispatchQueue.main.async { [weak self] in self?.closeSpaceOverview() }
                 return nil
             }
-            if !self.openWindows.isEmpty, window !== self.quickPanel, event.keyCode == UInt16(kVK_Escape) {
+            if !self.terminalIsFree, window !== self.quickPanel, event.keyCode == UInt16(kVK_Escape) {
                 DispatchQueue.main.async { [weak self] in self?.closeFrontFloatingWindow() }
                 return nil
             }
@@ -1137,7 +1208,7 @@ final class PilotModel: ObservableObject {
                     // Commit a terminal-to-terminal switch before the next keyDown
                     // can reach the old shell. Defer menus and sheet actions as usual.
                     if command.switchesSpace, window.firstResponder is ForeloopTerminalView,
-                       self.canChangeSpacePair, self.openWindows.isEmpty, self.find == nil {
+                       self.canChangeSpacePair, self.terminalIsFree, self.find == nil {
                         command.perform(in: self)
                     } else {
                         DispatchQueue.main.async { [weak self] in
@@ -1221,7 +1292,10 @@ final class PilotModel: ObservableObject {
     // MARK: Floating in-screen windows
 
     func openFloatingWindow(_ kind: FloatingWindowKind) {
-        if workspaceSheet?.isPage == true { workspaceSheet = nil }
+        if let page = workspaceSheet, page.isPage {
+            workspaceSheet = nil
+            if kind == .settings || kind == .looks { pageUnderWindow = page }
+        }
         if !loadingWorkspace, openWindows.last != kind {
             let cue: RetroCue = switch kind {
             case .settings: .settings
@@ -1230,12 +1304,14 @@ final class PilotModel: ObservableObject {
             case .exploreAgents: .explore
             case .files: .files
             case .approvals: .approvals
+            case .call: .call
+            case .joinCall: .guest
             }
             InterfaceSounds.shared.play(cue)
         }
         if showSpaceOverview { closeSpaceOverview() }
         closeFind(restoreFocus: false)
-        defocusTerminal()
+        if !calls.isLive(kind) { defocusTerminal() }
         openWindows.removeAll { $0 == kind }
         openWindows.append(kind)
         syncWindowFlags()
@@ -1252,9 +1328,18 @@ final class PilotModel: ObservableObject {
         openWindows.removeAll { $0 == kind }
         if kind == .files { fileBrowserProject = nil }
         syncWindowFlags()
-        if wasOpen, restoreFocus, openWindows.isEmpty, workspaceSheet == nil {
-            activeSpace.terminalState?.requestFocus()
+        if wasOpen, kind.staysBeside { calls.windowClosed(kind) }
+        if wasOpen, restoreFocus {
+            if let page = pageUnderWindow, !openWindows.contains(.settings), !openWindows.contains(.looks) { showWorkspacePage(page) }
+            else { freeTerminal() }
         }
+    }
+
+    /// Nothing stands between the keyboard and the terminal. A call's window does not count.
+    var terminalIsFree: Bool { openWindows.allSatisfy(\.staysBeside) }
+
+    func freeTerminal() {
+        if terminalIsFree, workspaceSheet == nil { activeSpace.terminalState?.requestFocus() }
     }
 
     func toggleFloatingWindow(_ kind: FloatingWindowKind) {
@@ -1266,11 +1351,7 @@ final class PilotModel: ObservableObject {
     }
 
     func closeFrontFloatingWindow() {
-        guard let top = openWindows.last else { return }
-        if top == .exploreAgents, pendingInstall != nil {
-            cancelInstall()
-            return
-        }
+        guard let top = openWindows.last(where: { !$0.staysBeside }) else { return }
         closeFloatingWindow(top)
     }
 
@@ -1463,7 +1544,10 @@ final class PilotModel: ObservableObject {
         do { try relay.prepare() } catch { return nil }
         attentionRelays[pane.id] = relay
         attentionWatches[pane.id] = AttentionRelayWatch(folder: relay.folder) { [weak self] in self?.refreshAttention() }
-        if runtime.id == "grok" { _ = try? GrokAttentionHook.install(in: grokHooksDirectory) }
+        if runtime.id == "grok" {
+            _ = try? GrokAttentionHook.install(in: grokHooksDirectory)
+            grokSharesService = GrokAttentionHook.sharesService(beside: grokHooksDirectory)
+        }
         return relay
     }
 
@@ -1481,7 +1565,12 @@ final class PilotModel: ObservableObject {
             for pane in runtime.panes {
                 let relay = attentionRelays[pane.id]
                 let events = relay?.takeWorkers() ?? []
+                // A program in the pane can be another agent, so only the Space's own counts.
+                for report in relay?.takeConversations() ?? [] where report.agent == runtime.id && !(report.agent == "grok" && grokSharesService) {
+                    conversations[pane.id, default: .init()].apply(report)
+                }
                 var signals = relay?.take() ?? []
+                if signals.contains(.prompted) { conversations[pane.id]?.prompted() }
                 guard useSpaceAttention else { continue }
                 pane.workers.apply(events)
                 if runtime.id == "codex", let at = pane.state.lastDesktopNotificationAt,
@@ -1581,11 +1670,15 @@ final class PilotModel: ObservableObject {
         guard runtime.attention.map({ state > $0 }) ?? true else { return }
         runtime.attention = state
         objectWillChange.send()
-        // VoiceOver hears announcements only from the frontmost active window, as Apple's own example posts them;
-        // one posted on the app object is not spoken.
+        announce("\(runtime.definition.name) \(state.spoken)")
+    }
+
+    /// VoiceOver hears announcements only from the frontmost active window, as Apple's own example posts them;
+    /// one posted on the app object is not spoken.
+    private func announce(_ text: String) {
         guard let window = NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
         NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
-            .announcement: "\(runtime.definition.name) \(state.spoken)",
+            .announcement: text,
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
     }
@@ -1640,7 +1733,7 @@ final class PilotModel: ObservableObject {
     }
 
     var canStepTab: Bool {
-        activeSpace.tabs.count > 1 && canChangeSpacePair && openWindows.isEmpty && pendingPastePrompt == nil
+        activeSpace.tabs.count > 1 && canChangeSpacePair && terminalIsFree && pendingPastePrompt == nil
     }
 
     func stepTab(forward: Bool) {
@@ -1692,13 +1785,13 @@ final class PilotModel: ObservableObject {
     func removeSpace(id: String) {
         guard id != SpaceBar.permanentID, isInBar(id), let runtime = spaces.first(where: { $0.id == id }) else { return }
         guard runtime.isRunning else {
-            completeRemoval(of: runtime)
+            reviewSessionClose(runtime.panes, in: runtime) { self.completeRemoval(of: runtime) }
             return
         }
         let name = runtime.definition.name
         let asked = ask(WorkspaceConfirmation(
-            title: "Remove \(name) from the bar?",
-            message: "Its running session will end. \(name) stays installed, and you can add it back from Explore Agents.",
+            title: InterfaceLanguage.format("Remove %@ from the bar?", name),
+            message: InterfaceLanguage.format("Its running session will end. %@ stays installed, and you can add it back from Explore Agents.", name),
             confirmTitle: "Remove",
             confirm: { [weak self, weak runtime] in
                 guard let self, let runtime else { return }
@@ -1719,7 +1812,7 @@ final class PilotModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.refreshShortcutMenuItems() }
         if let pair, pair.contains(runtime.id) { selectSpace(id: pair.left == runtime.id ? pair.right : pair.left) }
         else if activeSpaceID == runtime.id { selectSpace(id: SpaceBar.neighbour(of: runtime.id, in: current)) }
-        if runtime.isRunning { removePanes(Set(runtime.panes.map(\.id)), in: runtime) }
+        if !runtime.panes.isEmpty { removePanes(Set(runtime.panes.map(\.id)), in: runtime) }
         installNotices[runtime.id] = nil
     }
 
@@ -1736,14 +1829,13 @@ final class PilotModel: ObservableObject {
     }
 
     /// Shows the install confirmation. Nothing runs until the person chooses Install there.
-    /// From Explore Agents the confirmation replaces the list in the same panel; elsewhere it opens as its own sheet.
+    /// It is always its own dialog. Over Explore Agents, Cancel uncovers the list again.
     func requestInstall(spaceID: String) {
         guard let plan = installPlan(for: spaceID), !installingSpaceIDs.contains(spaceID) else { return }
         closeFind(restoreFocus: false)
         closeProjects(restoreFocus: false)
         defocusTerminal()
         pendingInstall = plan
-        guard workspaceSheet != .exploreAgents else { return }
         installReturnSheet = workspaceSheet
         workspaceSheet = .installCLI
     }
@@ -1761,7 +1853,9 @@ final class PilotModel: ObservableObject {
         pendingInstall = nil
         installReturnSheet = nil
         workspaceSheet = nil
-        let approval = WorkspaceApproval(id: UUID(), title: "Install \(plan.platform)", target: plan.command,
+        // The install runs in a terminal the person was told they can watch, so the list makes way for it.
+        if openWindows.contains(.exploreAgents) { closeFloatingWindow(.exploreAgents, restoreFocus: false) }
+        let approval = WorkspaceApproval(id: UUID(), title: InterfaceLanguage.format("Install %@", plan.platform), target: plan.command,
                                          action: .install(plan), state: .running)
         addApproval(approval)
         if !runInstall(plan, approvalID: approval.id) { finishInstallApproval(approval.id, failure: "Foreloop couldn’t open a terminal for the install.") }
@@ -1854,9 +1948,18 @@ final class PilotModel: ObservableObject {
         launchPane(in: runtime, directory: launchDirectory(for: runtime))
     }
 
+    func showRemoteHosts() {
+        guard canChangeSpacePair || page != nil else { return }
+        closeFind(restoreFocus: false)
+        closeProjects(restoreFocus: false)
+        defocusTerminal()
+        workspaceSheet = .remoteHosts
+    }
+
     func connectSSH(_ host: SSHHost) -> Bool {
-        guard canChangeSpacePair, openWindows.isEmpty, FileManager.default.isExecutableFile(atPath: "/usr/bin/ssh"),
+        guard canChangeSpacePair || workspaceSheet == .remoteHosts && confirmation == nil, FileManager.default.isExecutableFile(atPath: "/usr/bin/ssh"),
               let shell = spaces.first(where: { $0.id == "shell" }) else { return false }
+        workspaceSheet = nil
         selectSpace(id: shell.id)
         guard activeSpace === shell else { return false }
         let before = shell.tabs.count
@@ -2021,7 +2124,7 @@ final class PilotModel: ObservableObject {
     }
 
     func queueMCPLogin(_ plan: MCPLoginPlan) {
-        addApproval(WorkspaceApproval(id: UUID(), title: "Sign in to \(plan.entry.name) with Codex", target: plan.command,
+        addApproval(WorkspaceApproval(id: UUID(), title: InterfaceLanguage.format("Sign in to %@ with Codex", plan.entry.name), target: plan.command,
                                       action: .mcpLogin(plan)))
         showApprovals()
     }
@@ -2054,21 +2157,21 @@ final class PilotModel: ObservableObject {
 
     func queueTrashApproval(_ file: ProjectFiles.Entry, project: RegisteredProject) {
         guard !file.isDirectory, (try? ProjectFiles(project: project).entry(at: file.relativePath)) == file else { return }
-        let approval = WorkspaceApproval(id: UUID(), title: "Move file to Trash", target: file.url.path,
+        let approval = WorkspaceApproval(id: UUID(), title: InterfaceLanguage.text("Move file to Trash"), target: file.url.path,
                                          action: .trash(file, project))
         addApproval(approval)
         showApprovals()
     }
 
     func queueWorktreeApproval(_ plan: AgentWorktree, channel: ChannelStore.Channel) {
-        let approval = WorkspaceApproval(id: UUID(), title: "Create agent worktree", target: plan.command,
+        let approval = WorkspaceApproval(id: UUID(), title: InterfaceLanguage.text("Create agent worktree"), target: plan.command,
                                          action: .worktree(plan, channel))
         addApproval(approval)
         showApprovals()
     }
 
     func queueInstallApproval(_ plan: CLIInstallPlan) {
-        addApproval(WorkspaceApproval(id: UUID(), title: "Install \(plan.platform) CLI", target: plan.command, action: .install(plan)))
+        addApproval(WorkspaceApproval(id: UUID(), title: InterfaceLanguage.format("Install %@", plan.platform + " CLI"), target: plan.command, action: .install(plan)))
         showApprovals()
     }
 
@@ -2218,7 +2321,7 @@ final class PilotModel: ObservableObject {
         } catch {
             // The tickets were saved already. Keep them available to retry without posting a duplicate.
             let detail = (error as? LocalizedError)?.errorDescription ?? "Check the Channel member and provider."
-            let message = "Stopped before \(agent.name). The remaining tasks are saved. " + detail
+            let message = InterfaceLanguage.format("Stopped before %@. The remaining tasks are saved.", agent.name) + " " + detail
             diagnostics.append(category: "Channels", message: SafetyGuards.redactSecrets(in: message))
             channelDeliveryError = (channel.id, SafetyGuards.redactSecrets(in: message))
             channelRunRevision += 1
@@ -2642,12 +2745,18 @@ final class PilotModel: ObservableObject {
         _ = saveAgentRoster(next)
     }
 
+    private var damagedAgents: String? {
+        guard !agentRoster.damaged.isEmpty else { return nil }
+        return InterfaceLanguage.format("Couldn’t read %@. Its entry is kept as it was in Agents.json.",
+                                        ListFormatter.localizedString(byJoining: agentRoster.damaged.map(\.name)))
+    }
+
     private func saveAgentRoster(_ next: AgentRoster) -> Bool {
         guard canWriteAgentRoster, let file = agentRosterURL else { return false }
         do {
             try next.write(to: file)
             agentRoster = next
-            agentError = nil
+            agentError = damagedAgents
             return true
         } catch {
             agentError = "Couldn’t save the agent roster."
@@ -2982,7 +3091,7 @@ final class PilotModel: ObservableObject {
         guard let shell = spaces.first(where: { $0.id == "shell" }),
               ProjectRegistry.existingFolder(URL(fileURLWithPath: card.directory)) != nil else { return }
         ask(WorkspaceConfirmation(title: "Run this command again?",
-                                  message: "A new Shell pane will run this command in " + card.directory + ".\n\n" + card.command,
+                                  message: InterfaceLanguage.format("A new Shell pane will run this command in %@.", card.directory) + "\n\n" + card.command,
                                   confirmTitle: "Run Command", confirm: { [weak self, weak shell] in
             guard let self, let shell else { return }
             self.workspaceSheet = nil
@@ -3115,7 +3224,15 @@ final class PilotModel: ObservableObject {
         return surface.jumpToPrompt(by: offset)
     }
 
-    func openCommandPalette() {
+    /// What the palette opens at: everything from the keyboard, the commands from Tools.
+    private(set) var paletteKind: PaletteItem.Kind?
+
+    func openTools() { openCommandPalette(at: .command) }
+
+    func openCommandPalette() { openCommandPalette(at: nil) }
+
+    private func openCommandPalette(at kind: PaletteItem.Kind?) {
+        paletteKind = kind
         closeFind(restoreFocus: false)
         closeProjects(restoreFocus: false)
         defocusTerminal()
@@ -3137,7 +3254,7 @@ final class PilotModel: ObservableObject {
 
     func restoreAfterSheet() {
         // A confirmation closed some other way runs nothing.
-        if pendingInstall != nil, workspaceSheet != .installCLI, workspaceSheet != .exploreAgents { pendingInstall = nil }
+        if pendingInstall != nil, workspaceSheet != .installCLI { pendingInstall = nil }
         let command = historyInsertion
         historyInsertion = nil
         guard let terminal = activeSpace.terminalState else { return }
@@ -3148,7 +3265,7 @@ final class PilotModel: ObservableObject {
             guard let self, let selected = self.activeSpace.terminalState,
                   self.canChangeSpacePair, self.find == nil, self.pendingPastePrompt == nil else { return }
             if let window, let target = selected.attachedPlatformView?.window, target !== window { return }
-            if self.openWindows.isEmpty { selected.requestFocus() }
+            if self.terminalIsFree { selected.requestFocus() }
             else { self.defocusTerminal() }
         }
         guard activeSpaceID == "shell", let command else { return }
@@ -3231,6 +3348,9 @@ final class PilotModel: ObservableObject {
         if saveTerminalSettings(settings), !value { projectWork.stopTracking() }
     }
 
+    /// Nil while automatic checkpoints are off.
+    private var checkpointSettings: URL? { terminalSettings.keepsCheckpoints ? terminalSettingsURL : nil }
+
     func setAutomaticCheckpoints(_ value: Bool) {
         var settings = terminalSettings
         settings.automaticCheckpoints = value
@@ -3296,12 +3416,44 @@ final class PilotModel: ObservableObject {
 
     private func confirmClose(in runtime: SpaceRuntime, ids: Set<UUID>, title: String) {
         guard workspaceSheet == nil else { return }
-        ask(WorkspaceConfirmation(title: title, message: "Running sessions in this selection will end.", confirmTitle: "Close",
-                                  confirm: { [weak self, weak runtime] in
-                                      guard let self, let runtime else { return }
-                                      let panes = runtime.panes.filter { ids.contains($0.id) }
-                                      self.reviewSessionClose(panes, in: runtime) { self.removePanes(ids, in: runtime) }
-                                  }))
+        let panes = runtime.panes.filter { ids.contains($0.id) }
+        let close = { [weak self, weak runtime] in
+            guard let self, let runtime else { return }
+            self.reviewSessionClose(runtime.panes.filter { ids.contains($0.id) }, in: runtime) { self.removePanes(ids, in: runtime) }
+        }
+        let work = runningWork(in: panes, of: runtime)
+        // The summary question can also keep the session, so it is the only one an agent needs.
+        let asked = sessionSummaryMode == .ask ? Set(summaryOffers(panes, in: runtime).map(\.pane)) : []
+        guard work.contains(where: { !asked.contains($0.pane) }) else { return close() }
+        let names = ListFormatter.localizedString(byJoining: work.map(\.name))
+        ask(WorkspaceConfirmation(title: title, message: InterfaceLanguage.format("Closing will end %@.", names), confirmTitle: "Close",
+                                  confirm: close))
+    }
+
+    /// What closing these panes would end, by name. This is the rule quitting uses: a program that has ended does not
+    /// count, and neither does a Shell with nothing running under it.
+    func runningWork(in panes: [TerminalPane], of runtime: SpaceRuntime) -> [(pane: UUID, name: String)] {
+        let census = QuitProcessCensus()
+        let open = (spaces.flatMap(\.panes) + [quickPane].compactMap { $0 }).filter { $0.state.surface != nil }
+        let busy = census.busyShells(excluding: Set(open.compactMap { quitProcessTracker.pid(for: $0.id) }))
+        let notAtPrompt = open.filter { !$0.runsAgent && quitProcessTracker.pid(for: $0.id) == nil && !$0.atPrompt }
+        // The census cannot tell which pane a terminal is, so a Shell at its prompt counts when any could have a job behind
+        // it, or when more programs are in front than Shells are away from their prompt.
+        let inFront = busy.values.count { $0.inFront }
+        let behindAPrompt = inFront < busy.count || inFront > notAtPrompt.count - census.idleWithoutPromptMarks
+        func quoted(_ command: String) -> String {
+            (Locale.current.quotationBeginDelimiter ?? "“") + command + (Locale.current.quotationEndDelimiter ?? "”")
+        }
+        return panes.filter { $0.state.surface != nil && runtime.ended[$0.id] == nil }.compactMap { pane in
+            if pane.runsAgent { return (pane.id, runtime.definition.name) }
+            if let pid = quitProcessTracker.pid(for: pane.id) {
+                return quitProcessTracker.isLive(pid, paneID: pane.id) ? (pane.id, census.command(under: pid).map(quoted) ?? runtime.definition.name) : nil
+            }
+            guard !busy.isEmpty, !pane.atPrompt || behindAPrompt else { return nil }
+            let title = pane.state.title.trimmingCharacters(in: .whitespaces)
+            let name = busy.count == 1 && notAtPrompt.count <= 1 ? busy.first?.value.command : title.isEmpty ? nil : title
+            return (pane.id, name.map(quoted) ?? InterfaceLanguage.text("a Shell command"))
+        }
     }
 
     private func launchDirectory(for runtime: SpaceRuntime) -> String {
@@ -3358,6 +3510,21 @@ final class PilotModel: ObservableObject {
             let invocation = ([escapedBinary] + args).joined(separator: " ")
             commandString = quitProcessTracker.command(for: pane.id, invocation: invocation)
         }
+        if !interactiveShell, profile == nil {
+            let ssh = commandOverride?.hasPrefix(Self.shellQuoted("/usr/bin/ssh")) == true
+            quitProcessTracker.watch(pane.id) { [weak self, weak runtime] status in
+                guard let self, let runtime else { return }
+                // What it said last can still be waiting.
+                self.refreshAttention()
+                let outcome = PaneOutcome(status: status, ssh: ssh)
+                // A conversation that is gone is not a crash. Control-C is the person's own stop.
+                let gone = status != 130 && self.conversations[paneID]?.failedToReopen() == true
+                runtime.end(paneID, gone ? .finished : outcome)
+                if gone { self.offerFreshStart(in: paneID, of: runtime) }
+                self.attentionWorking.remove(paneID)
+                self.refreshAgentFace()
+            }
+        }
 
         let capturedCommand: String?
         if let capture = commandOutputCaptures[paneID], let app = Bundle.main.executableURL {
@@ -3383,7 +3550,7 @@ final class PilotModel: ObservableObject {
             backend: .exec,
             workingDirectory: directory,
             envVars: environment,
-            command: commandOverride ?? capturedCommand,
+            command: commandOverride.map { quitProcessTracker.command(for: paneID, invocation: $0) } ?? capturedCommand,
             waitAfterCommand: interactiveShell ? nil : true,
             context: .window,
             resizeThrottleMilliseconds: 16
@@ -3454,22 +3621,36 @@ final class PilotModel: ObservableObject {
                 guard let self, let runtime, runtime !== self.quickRuntime, workspaceSheet == nil else { return }
                 stepSpace(delta: delta)
             }
+            let missedCheckpoint: @MainActor (String) -> Void = { [weak self] notice in
+                selection.explain(notice, for: 8)
+                self?.announce(notice)
+            }
             view.onPromptDraft = { [weak self, weak runtime] in
-                guard let self, let runtime, self.terminalSettings.keepsCheckpoints,
-                      let project = self.workProject(paneID, in: runtime), let url = self.terminalSettingsURL else { return }
+                guard let self, let runtime, let url = self.checkpointSettings,
+                      let project = self.workProject(paneID, in: runtime) else { return }
                 self.projectWork.prepare(paneID, project: project, settings: url)
             }
             view.onPromptSubmit = { [weak self, weak runtime, weak view] in
-                guard let self, let runtime, workspaceSheet == nil, openWindows.isEmpty else { return }
+                // A floating window can stay open beside the terminal, and the request still goes out.
+                guard let self, let runtime, workspaceSheet == nil else { return }
                 InterfaceSounds.shared.play(.send)
                 guard runtime !== self.quickRuntime else { return }
                 if workspaceLayout == .severance { runtime.recordPromptDrop() }
                 if let project = self.workProject(paneID, in: runtime), let store = self.channelStore {
                     let prompt = self.terminalSettings.tracksTasks
                         ? ProjectPrompt.visible(view?.screenRows?()?.rows ?? [], agent: runtime.id) : nil
-                    self.projectWork.submitted(paneID, project: project, store: store, title: prompt,
-                                               provider: runtime.definition.name, versions: self.terminalSettings.keepsCheckpoints)
+                    self.projectWork.submitted(paneID, project: project, store: store, title: prompt, provider: runtime.definition.name,
+                                               settings: self.checkpointSettings, missed: missedCheckpoint)
                 }
+            }
+            // A request brought back with the Up arrow is sent without any typing. It gets a restore point too.
+            view.onUntypedReturn = { [weak self, weak runtime, weak view] in
+                guard let self, let runtime, runtime !== self.quickRuntime, workspaceSheet == nil, let settings = self.checkpointSettings,
+                      let project = self.workProject(paneID, in: runtime), let store = self.channelStore,
+                      let prompt = ProjectPrompt.visible(view?.screenRows?()?.rows ?? [], agent: runtime.id),
+                      !ProjectPrompt.isChoice(prompt) else { return }
+                self.projectWork.submitted(paneID, project: project, store: store, title: nil, provider: runtime.definition.name,
+                                           settings: settings, missed: missedCheckpoint)
             }
             view.onResponderChange = { [weak self, weak runtime, weak view] focused in
                 if focused {
@@ -3576,6 +3757,34 @@ final class PilotModel: ObservableObject {
         syncSurfaceVisibility()
     }
 
+    /// Says in the pane that its conversation is gone, and offers a new one in the same place.
+    private func offerFreshStart(in id: UUID, of runtime: SpaceRuntime) {
+        guard let pane = runtime.panes.first(where: { $0.id == id }) else { return }
+        let note = InterfaceLanguage.format("%@ couldn’t reopen this conversation. It may no longer exist.", runtime.definition.name)
+        pane.selection.freshStart = .init(note: note) { [weak self, weak runtime] in
+            guard let self, let runtime else { return }
+            self.startFresh(id, in: runtime)
+        }
+        announce(note)
+    }
+
+    private func startFresh(_ id: UUID, in runtime: SpaceRuntime) {
+        guard let pane = runtime.panes.first(where: { $0.id == id }),
+              let tab = runtime.tabs.first(where: { $0.layout.paneIDs.contains(id) }) else { return }
+        runtime.selectTab(tab.id)
+        runtime.selectPane(id)
+        // The new pane takes the old one's place once the old one has gone.
+        launchPane(in: runtime, directory: pane.directory, split: .right)
+        guard runtime.activePane?.id != id else { return }
+        removePanes([id], in: runtime)
+    }
+
+    /// The conversation a pane was given to reopen, until its agent says which one it opened. Without the agent's
+    /// reports nothing would replace it after a /clear, so it is not kept.
+    func expect(_ conversation: ConversationID, in pane: UUID) {
+        if attentionRelays[pane] != nil { conversations[pane] = PaneConversation(reopening: conversation) }
+    }
+
     private func removePanes(_ ids: Set<UUID>, in runtime: SpaceRuntime) {
         if let active = runtime.activePane, runtime === activeSpace, ids.contains(active.id) {
             closeFind(restoreFocus: false)
@@ -3591,6 +3800,7 @@ final class PilotModel: ObservableObject {
             paneHandoffs[id] = nil
             channelDrafts[id] = nil
             attentionRelays.removeValue(forKey: id)?.remove()
+            conversations[id] = nil
             if let session = skillSessions.removeValue(forKey: id) { try? skillActivity?.closeSession(session) }
             attentionWatches[id] = nil
             runtime.endTurn(in: id)
@@ -3624,7 +3834,7 @@ final class PilotModel: ObservableObject {
         openProject(url)
     }
 
-    func chooseImportFolder() -> URL? { chooseFolder(prompt: "Choose Parent Folder") }
+    func chooseImportFolder() -> URL? { chooseFolder(prompt: InterfaceLanguage.text("Choose Parent Folder")) }
 
     private func chooseFolder(prompt: String) -> URL? {
         let panel = NSOpenPanel()
@@ -3929,13 +4139,13 @@ final class PilotModel: ObservableObject {
     private func queuePrivilegedPaste(_ text: String, in runtime: SpaceRuntime, terminal: TerminalViewState) {
         guard runtime.retains(terminal) else { return }
         let quick = runtime === quickRuntime
-        let place = quick ? "Quick Terminal" : runtime.definition.name
+        let place = quick ? InterfaceLanguage.text("Quick Terminal") : runtime.definition.name
         var prompt = PendingPastePrompt(spaceName: place, reason: .privileged, quick: quick) { [weak runtime, weak terminal] allow in
             guard allow, let runtime, let terminal, runtime.retains(terminal) else { return }
             terminal.paste(text: text)
         }
-        prompt.message = "This paste contains sudo. Paste it into \(place)?"
-        prompt.approvalTitle = "Paste text containing sudo"
+        prompt.message = InterfaceLanguage.format("This paste contains sudo. Paste it into %@?", place)
+        prompt.approvalTitle = InterfaceLanguage.text("Paste text containing sudo")
         prompt.isLive = { [weak runtime, weak terminal] in terminal.flatMap { runtime?.retains($0) } == true }
         presentPasteApproval(prompt)
     }
@@ -4027,10 +4237,10 @@ final class PilotModel: ObservableObject {
         siloPopover = nil
         showLayoutPopover = false
         guard layout != workspaceLayout else { return }
-        InterfaceSounds.shared.play(.layout)
         // Roadster plays its one entrance when it is chosen, never when the window opens in it (D-043).
         pilotEntrancePending = layout == .roadster && workspaceMode == .studio
         look.layout = layout
+        InterfaceSounds.shared.play(.layout)
         syncSurfaceVisibility()
     }
 
@@ -4203,10 +4413,11 @@ final class PilotModel: ObservableObject {
         syncSurfaceVisibility(focusMounted: false)
     }
 
-    private func syncSurfaceVisibility(focusMounted: Bool) {
-        calls.host.checkSource(self)
+    /// Only terminals on screen draw. A page covers them all, and one at rest keeps taking its output.
+    private func syncRenderers() {
+        let covered = workspaceSheet?.isPage == true || pageBehind != nil
         for runtime in spaces {
-            let visibleIDs = showSpaceOverview || isVisibleSpace(runtime.id) ? runtime.visiblePaneIDs(in: workspaceMode) : []
+            let visibleIDs = !covered && (showSpaceOverview || isVisibleSpace(runtime.id)) ? runtime.visiblePaneIDs(in: workspaceMode) : []
             for pane in runtime.panes {
                 let visible = visibleIDs.contains(pane.id)
                 if pane.state.isSurfaceVisible != visible {
@@ -4221,8 +4432,13 @@ final class PilotModel: ObservableObject {
                 (pane.state.attachedPlatformView as? ForeloopTerminalView)?.acceptsDrops = visible && canChangeSpacePair
             }
         }
+    }
+
+    private func syncSurfaceVisibility(focusMounted: Bool) {
+        calls.host.checkSource(self)
+        syncRenderers()
         if let terminal = activeSpace.terminalState {
-            if focusMounted, canChangeSpacePair, openWindows.isEmpty, find == nil,
+            if focusMounted, canChangeSpacePair, terminalIsFree, find == nil,
                let view = terminal.attachedPlatformView, view.window?.isKeyWindow == true,
                view.acquireProgrammaticFocus() {
                 refreshSecureKeyboardEntry()
@@ -4230,7 +4446,7 @@ final class PilotModel: ObservableObject {
             }
             DispatchQueue.main.async { [weak self, weak terminal] in
                 guard let self, let terminal, terminal === self.activeSpace.terminalState,
-                      self.find == nil, self.canChangeSpacePair, self.openWindows.isEmpty else { return }
+                      self.find == nil, self.canChangeSpacePair, self.terminalIsFree else { return }
                 if let view = terminal.attachedPlatformView, view.window != nil {
                     _ = view.acquireProgrammaticFocus()
                 } else {
@@ -4266,16 +4482,7 @@ final class PilotModel: ObservableObject {
     }
 
     func refreshMemoryUsage() {
-        var info = mach_task_basic_info()
-        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
-        let kerr: kern_return_t = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
-            }
-        }
-        if kerr == KERN_SUCCESS {
-            memoryMegabytes = Double(info.resident_size) / (1024.0 * 1024.0)
-        }
+        if let megabytes = SystemMemory.footprintMegabytes() { memoryMegabytes = megabytes }
     }
 
     private static func shellQuoted(_ text: String) -> String {

@@ -4,16 +4,18 @@ import SwiftUI
 extension PilotModel {
     /// What Foreloop knows about a Space, as Silo shows it: waiting on the person's approval (a paste or an install),
     /// a failed install, an install running, or the session's own state.
-    func siloState(for space: SpaceRuntime) -> SiloTileState {
+    /// `session` asks about the terminal on screen; a Space whose other tabs still run is otherwise running.
+    func siloState(for space: SpaceRuntime, session: Bool = false) -> SiloTileState {
         let pasteWaiting = pasteApprovals.all.contains { !$0.quick && $0.spaceName == space.definition.name }
         let installWaiting = pendingInstall?.spaceID == space.id
         return SiloTileState.resolve(
             installed: space.resolution.isInstalled || space.id == SpaceBar.permanentID,
             installing: installingSpaceIDs.contains(space.id),
             tabs: space.tabs.count,
-            open: space.terminalStatus == .open,
+            open: space.hasTerminalGrid,
             waiting: pasteWaiting || installWaiting ? InterfaceLanguage.text("Approval") : nil,
-            failure: installNotices[space.id] == nil ? nil : InterfaceLanguage.text("Install failed"))
+            failure: installNotices[space.id] == nil ? nil : InterfaceLanguage.text("Install failed"),
+            ended: session || !space.isRunning ? space.activePane.flatMap { space.ended[$0.id] } : nil)
     }
 }
 
@@ -29,7 +31,7 @@ struct SiloAttentionItem: Identifiable {
 extension PilotModel {
     /// Count of real pending approvals or actionable space waits (paste, install, managed approvals), never inflated
     /// by high usage quotas (D-066).
-    var siloPendingApprovalCount: Int {
+    var pendingApprovalCount: Int {
         let managedPending = approvals.filter { $0.state == .pending }.count
         let spaceWaits = barSpaces.filter {
             let state = siloState(for: $0)
@@ -64,13 +66,13 @@ struct SiloSpaceBar: View {
     var body: some View {
         let spaces = model.barSpaces
         let more = model.agentCatalogue.filter { !model.isInBar($0.id) }.count
-        HStack(spacing: 8) {
+        HStack(spacing: Gap.close) {
             GeometryReader { bank in
                 let layout = SpaceKeyWidths(available: bank.size.width, count: spaces.count,
                                             minimum: SiloGrid.spaceCellWidth(compact: compact), gap: -1)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        HStack(spacing: -1) {
+                        HStack(spacing: -LineWeight.rule) {
                             ForEach(Array(spaces.enumerated()), id: \.element.id) { index, space in
                                 let selected = space.id == model.activeSpaceID
                                 SiloBracketSpaceCell(space: space, index: index + 1,
@@ -85,9 +87,9 @@ struct SiloSpaceBar: View {
                             }
                         }
                         .frame(height: bank.size.height)
-                        .padding(2)
+                        .padding(Gap.hair)
                     }
-                    .padding(-2)
+                    .padding(-Gap.hair)
                     .scrollIndicators(.hidden)
                     .onChange(of: model.activeSpaceID, initial: true) { _, id in proxy.scrollTo(id, anchor: .center) }
                     .onChange(of: layout) { _, _ in proxy.scrollTo(model.activeSpaceID, anchor: .center) }
@@ -116,13 +118,13 @@ private struct SiloBracketSpaceCell: View {
 
     var body: some View {
         SiloButton(action: action) { hovered, pressed, focused in
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                    HStack(spacing: 5) {
+            HStack(spacing: Gap.close) {
+                VStack(alignment: .leading, spacing: compact ? LineWeight.rule : Gap.hair) {
+                    HStack(spacing: Gap.tight) {
                         bracketIndex
                         Text(verbatim: space.definition.name.uppercased())
-                            .font(SiloType.mono(compact ? 11.5 : 13, selected ? .bold : .semibold))
-                            .tracking(0.35)
+                            .font(SiloType.mono(compact ? .label : .text, selected ? .bold : .semibold))
+                            .tracking(Tracking.caps)
                             .foregroundStyle(nameColor)
                             .lineLimit(1).minimumScaleFactor(0.88)
                         if let glyph = state.glyph {
@@ -130,21 +132,21 @@ private struct SiloBracketSpaceCell: View {
                                 .foregroundStyle(stateColor)
                         }
                     }
-                    HStack(spacing: 4) {
+                    HStack(spacing: Gap.tight) {
                         Text(verbatim: subline)
-                            .font(SiloType.mono(compact ? 10 : 11, .medium))
-                            .tracking(0.2)
+                            .font(SiloType.mono(.label, .medium))
+                            .tracking(Tracking.caps)
                             .foregroundStyle(stateColor)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.88)
                         Spacer(minLength: 0)
                         if width < 226, let meter { reading(meter, inline: true) }
                     }
                 }
                 if width >= 226, let meter { reading(meter, inline: false) }
             }
-            .padding(.leading, width < 132 ? 6 : compact ? 9 : 13)
-            .padding(.trailing, space.attention != nil ? 20 : compact ? 9 : 13)
-            .padding(.vertical, compact ? 3 : 4)
+            .padding(.leading, width < 132 ? Gap.close : compact ? Gap.close : Gap.inside)
+            .padding(.trailing, space.attention != nil ? DesignScale.silo.gaps.group : compact ? Gap.close : Gap.inside)
+            .padding(.vertical, compact ? Gap.hair : Gap.tight)
             .frame(width: width, alignment: .leading)
             .frame(maxHeight: .infinity)
             .background {
@@ -157,24 +159,24 @@ private struct SiloBracketSpaceCell: View {
                     } else if hovered {
                         colors.panel
                     } else {
-                        colors.ground.opacity(0.75)
+                        colors.ground.opacity(Light.strong)
                     }
                 }
             }
             .overlay(alignment: .bottom) {
                 if state.isRunning {
                     Rectangle()
-                        .fill(selected ? colors.barBright : colors.rule.opacity(0.85))
+                        .fill(selected ? colors.barBright : colors.rule.opacity(Light.full))
                         .frame(height: 2)
-                        .padding(.horizontal, 4)
-                        .padding(.bottom, 2)
+                        .padding(.horizontal, Gap.tight)
+                        .padding(.bottom, Gap.hair)
                         .accessibilityHidden(true)
                 }
             }
             .siloOutline(borderColor, width: selected ? 1.25 : 1, form: state.outline)
             .siloFocusRing(focused, outset: 1)
         }
-        .accessibilityLabel("\(space.definition.name) Space")
+        .accessibilityLabel(InterfaceLanguage.format("%@ Space", space.definition.name))
         .accessibilityValue(state.needsAttention ? "\(state.line), \(spaceStatusLabel(space, meter))"
                             : spaceStatusLabel(space, meter))
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -182,12 +184,12 @@ private struct SiloBracketSpaceCell: View {
 
     private var bracketIndex: some View {
         Text(verbatim: "[\(index)]")
-            .font(SiloType.mono(compact ? 10 : 10.5, .bold))
+            .font(SiloType.mono(.label, .bold))
             .foregroundStyle(selected ? colors.ink : colors.dim)
-            .padding(.horizontal, unavailable ? 2 : 0)
+            .padding(.horizontal, unavailable ? Gap.hair : 0)
             .overlay {
                 if unavailable {
-                    Rectangle().inset(by: 0.5).stroke(colors.rule.opacity(0.7), style: StrokeStyle(lineWidth: 0.75, dash: [1.5, 2]))
+                    Rectangle().inset(by: 0.5).stroke(colors.rule.opacity(Light.strong), style: StrokeStyle(lineWidth: LineWeight.rule, dash: [1.5, 2]))
                 }
             }
             .accessibilityHidden(true)
@@ -197,7 +199,7 @@ private struct SiloBracketSpaceCell: View {
         if state.isFailure { return colors.alert }
         if state.isWaiting { return colors.wait }
         if unavailable { return colors.dim }
-        return selected ? colors.ink : colors.ink.opacity(0.88)
+        return selected ? colors.ink : colors.ink.opacity(Light.full)
     }
 
     private var stateColor: Color {
@@ -211,7 +213,7 @@ private struct SiloBracketSpaceCell: View {
     private var borderColor: Color {
         if state.isFailure { return colors.alert }
         if state.isWaiting { return colors.wait }
-        return selected ? colors.ink.opacity(0.78) : colors.rule.opacity(unavailable ? 0.52 : 0.75)
+        return selected ? colors.ink.opacity(Light.full) : colors.rule.opacity(unavailable ? Light.half : Light.strong)
     }
 
     private var subline: String {
@@ -222,18 +224,19 @@ private struct SiloBracketSpaceCell: View {
         case .unavailable: return InterfaceLanguage.text("Not installed").uppercased()
         case .starting: return InterfaceLanguage.text("Starting").uppercased()
         case .idle: return InterfaceLanguage.text("Idle").uppercased()
-        case .running(let tabs): return tabs > 1 ? "\(tabs) TABS" : InterfaceLanguage.text("Running").uppercased()
+        case .ended(let outcome): return InterfaceLanguage.text(outcome.word).uppercased()
+        case .running(let tabs): return tabs > 1 ? InterfaceLanguage.format("%@ tabs", String(tabs)).uppercased() : InterfaceLanguage.text("Running").uppercased()
         }
     }
 
     private func reading(_ meter: SpaceMeterReading, inline: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: inline ? 4 : 7) {
-            Text(verbatim: meter.stale ? "STALE" : meter.windowTag)
-                .font(SiloType.mono(inline ? 10 : 11, .medium))
+        HStack(alignment: .firstTextBaseline, spacing: inline ? Gap.tight : Gap.close) {
+            Text(verbatim: meter.stale ? InterfaceLanguage.text("Stale").uppercased() : meter.windowTag)
+                .font(SiloType.mono(inline ? .label : .label, .medium))
                 .foregroundStyle(colors.dim)
             if !meter.stale {
                 Text(verbatim: meter.percentText)
-                    .font(SiloType.mono(inline ? 11 : 16, .bold))
+                    .font(SiloType.mono(inline ? .label : .title, .bold))
                     .foregroundStyle(selected ? colors.ink : colors.barBright)
             }
         }
@@ -251,29 +254,29 @@ private struct SiloExploreBracketCell: View {
 
     var body: some View {
         SiloButton(action: action) { hovered, pressed, focused in
-            HStack(spacing: compact ? 6 : 9) {
+            HStack(spacing: Gap.close) {
                 Text(verbatim: "[+]")
-                    .font(SiloType.mono(compact ? 10.5 : 11, .bold))
+                    .font(SiloType.mono(.label, .bold))
                     .foregroundStyle(hovered || focused ? colors.select : colors.ink)
                 Text(verbatim: more > 0 ? InterfaceLanguage.text("Explore").uppercased() : InterfaceLanguage.text("Explore Agents").uppercased())
-                    .font(SiloType.mono(compact ? 11 : 12, .bold))
+                    .font(SiloType.mono(.label, .bold))
                     .foregroundStyle(colors.ink)
                 if more > 0 {
-                    Rectangle().fill(colors.rule).frame(width: 1, height: 14).accessibilityHidden(true)
-                    Text(verbatim: "\(more) MORE")
-                        .font(SiloType.mono(compact ? 10 : 11, .medium))
+                    WorkspaceRule(.quiet, vertical: true).frame(height: 14)
+                    Text(verbatim: InterfaceLanguage.format("%@ more", String(more)).uppercased())
+                        .font(SiloType.mono(.label, .medium))
                         .foregroundStyle(colors.dim)
                 }
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, compact ? 10 : 16)
+            .padding(.horizontal, compact ? Gap.inside : DesignScale.silo.gaps.group)
             .frame(maxHeight: .infinity)
-            .background(pressed ? colors.selectFill : hovered ? colors.panel : colors.ground.opacity(0.6))
-            .siloOutline(hovered ? colors.ink : colors.rule.opacity(0.8), width: 1, form: .dashed)
+            .background(pressed ? colors.selectFill : hovered ? colors.panel : colors.ground.opacity(Light.half))
+            .siloOutline(hovered ? colors.ink : colors.rule.opacity(Light.full), width: 1, form: .dashed)
             .siloFocusRing(focused, outset: 1)
         }
-        .help("Explore agents: add agents to the bar or install their CLIs")
+        .help(InterfaceLanguage.text("Explore agents: add agents to the bar or install their CLIs"))
         .accessibilityLabel(InterfaceLanguage.text("Explore agents"))
         .accessibilityValue(more > 0 ? "\(more) more available" : "All agents are in the bar")
     }

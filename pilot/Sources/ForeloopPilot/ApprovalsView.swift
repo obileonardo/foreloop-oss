@@ -1,11 +1,14 @@
 import ForeloopCore
 import SwiftUI
 
+/// What agents have asked to do. The requests stand down the side, the one you are reading beside them, and your answer
+/// along the foot.
 struct ApprovalsView: View {
     @ObservedObject var model: PilotModel
     let style: WorkspaceStyle
     @State private var selectedID: UUID?
-    @Environment(\.embeddedInFloatingWindow) private var embedded
+
+    private static let side: CGFloat = 248
 
     private var selected: WorkspaceApproval? {
         model.approvals.first { $0.id == selectedID } ?? model.approvals.first { $0.state == .pending } ?? model.approvals.first
@@ -13,184 +16,140 @@ struct ApprovalsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if style.onCRT {
-                SeveranceDossierBanner(
-                    title: InterfaceLanguage.text("Approvals"),
-                    subtitle: InterfaceLanguage.text("Outward & Destructive Action Gate"),
-                    badgeCode: model.channelPolicy.displayName.uppercased(),
-                    icon: .approval,
-                    iconStyle: style.look.icons
-                )
-            } else if !embedded {
-                HStack {
-                    SurfaceTitle(InterfaceLanguage.text("Approvals"), style: style, icon: .approval)
-                    Spacer()
-                    WorkspaceIconButton(icon: .close, label: InterfaceLanguage.text("Close Approvals"), style: style, size: 27, action: close)
-                }
-                .padding(.horizontal, 16).frame(height: 52)
-                rule
-            }
-            HStack(spacing: 16) {
-                WorkspaceMenuPicker(label: InterfaceLanguage.text("Channel approvals"), selection: $model.channelPolicy,
-                                    options: ChannelPolicy.allCases.map { .init(value: $0, title: $0.displayName) },
-                                    style: style, showsLabel: true)
-                    .fixedSize().accessibilityIdentifier("approvals.policy")
-                Text(model.channelPolicy.explanation)
-                    .font(style.uiFont(size: 12)).foregroundStyle(style.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            rule
-            HStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(model.approvals) { approval in
-                            Button { selectedID = approval.id } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(approval.title)
-                                        .font(style.onCRT ? SeveranceFace.font(13.5) : style.uiFont(size: 13, weight: .semibold))
-                                        .lineLimit(2)
-                                    Text(style.onCRT ? InterfaceLanguage.text(approval.state.rawValue).uppercased() : InterfaceLanguage.text(approval.state.rawValue))
-                                        .font(style.onCRT ? SeveranceFace.font(11.5) : style.uiFont(size: 11.5))
-                                        .foregroundStyle(style.secondary)
-                                }
-                                .padding(.vertical, 12).padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected?.id == approval.id && style.chrome != .controlPanel ? style.accent.opacity(0.16) : .clear,
-                                            in: .rect(cornerRadius: style.controlRadius))
-                                .workstationRegister(style, selected: selected?.id == approval.id)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).surfaceFocusRing(style)
-                            .accessibilityAddTraits(selected?.id == approval.id ? .isSelected : [])
-                        }
+            policy
+            WorkspaceRule(.frame)
+            if let selected {
+                HStack(spacing: 0) {
+                    WorkspaceScroll {
+                        LazyVStack(spacing: 0) { ForEach(model.approvals) { row($0, selected: $0.id == selected.id) } }
+                            .padding(.vertical, Gap.close)
                     }
-                    .padding(16)
+                    .frame(width: Self.side)
+                    WorkspaceRule(.frame, vertical: true)
+                    WorkspaceScroll { detail(selected).padding(style.gaps.group) }
+                        .id(selected.id)
+                        .frame(maxWidth: .infinity)
                 }
-                .frame(width: 276)
-                Rectangle().fill(style.onCRT ? SeveranceDossierPalette.divider : style.border).frame(width: 1)
-                if let selected {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(selected.title)
-                                .font(style.onCRT ? SeveranceFace.font(17.5) : style.uiFont(size: 17, weight: .semibold))
-                            if let detail = selected.statusDetail {
-                                Text(verbatim: detail)
-                                    .font(style.onCRT ? SeveranceFace.font(13.5) : style.uiFont(size: 13))
-                                    .foregroundStyle(selected.state == .failed ? style.alert : style.secondary)
-                            }
-                            if case .managedRun(let plan) = selected.action {
-                                let role = plan.agent.model.isEmpty ? InterfaceLanguage.text("Provider default") : plan.agent.model
-                                Text(verbatim: [plan.provider.title, role, "#" + plan.channel.name].joined(separator: " · "))
-                                    .font(style.uiFont(size: 12, weight: .medium)).foregroundStyle(style.secondary)
-                                Text(verbatim: plan.ticket.text)
-                                    .font(style.uiFont(size: 14, weight: .medium)).textSelection(.enabled)
-                                if plan.budget.reason != nil {
-                                    Text(verbatim: plan.budget.message).foregroundStyle(style.alert)
-                                }
-                                if let edit = plan.edit {
-                                    if selected.state == .pending {
-                                        Text(InterfaceLanguage.text("This turn proposes changes. You decide whether to apply them."))
-                                    }
-                                    Text(verbatim: edit.paths.joined(separator: "\n")).font(style.monoFont(size: 12))
-                                } else {
-                                    Text(InterfaceLanguage.text("This turn sends text to the listed provider. It cannot edit your project."))
-                                }
-                                DisclosureGroup(InterfaceLanguage.text("Exact request and command")) {
-                                    Text(verbatim: selected.target).font(.system(size: 12, design: .monospaced))
-                                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                                }.id(selected.id)
-                            } else if style.chrome == .controlPanel {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    specification(InterfaceLanguage.text("Target"), value: selected.target, icon: .folder)
-                                    specification(InterfaceLanguage.text("Requested"), value: selected.requested.formatted(date: .abbreviated, time: .shortened), icon: .clock)
-                                }
-                                .overlay { Rectangle().strokeBorder(style.panelHairline).accessibilityHidden(true) }
-                            } else {
-                                Text(verbatim: selected.target)
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .textSelection(.enabled)
-                                Text(selected.requested.formatted(date: .abbreviated, time: .shortened))
-                                    .font(style.uiFont(size: 12.5).monospacedDigit())
-                                    .foregroundStyle(style.secondary)
-                            }
-                            if selected.state == .unconfirmed {
-                                Text(InterfaceLanguage.text("Check GitHub before trying this action again."))
-                                    .font(style.uiFont(size: 12.5))
-                                    .foregroundStyle(style.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(24)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(style.onCRT ? SeveranceDossierPalette.card : style.terminal)
-                } else {
-                    LayoutEmptyState(category: .approvals, message: InterfaceLanguage.text("No approval requests this session."), style: style)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if style.onCRT {
-                SeveranceDossierFooter(status: selected.map { InterfaceLanguage.text($0.state.rawValue) } ?? model.channelPolicy.displayName) {
-                    HStack(spacing: 10) {
-                        if let selected, selected.state == .pending {
-                            SeveranceDossierActionButton(title: InterfaceLanguage.text("Decline"), iconStyle: style.look.icons) {
-                                model.resolveApproval(selected.id, allow: false)
-                            }
-                            SeveranceDossierActionButton(title: InterfaceLanguage.text(selected.allowLabel), primary: true, iconStyle: style.look.icons) {
-                                model.resolveApproval(selected.id, allow: true)
-                            }
-                        } else if let selected, selected.state == .waiting {
-                            SeveranceDossierActionButton(title: InterfaceLanguage.text("Cancel Waiting Run"), iconStyle: style.look.icons) {
-                                model.cancelWaitingRun(selected.id)
-                            }
-                        } else if embedded {
-                            SeveranceDossierActionButton(title: InterfaceLanguage.text("Done"), primary: true, iconStyle: style.look.icons, action: close)
-                        }
-                    }
+                .frame(maxHeight: .infinity)
+                if selected.state == .pending || selected.state == .waiting {
+                    WorkspaceRule(.frame)
+                    answers(selected)
                 }
             } else {
-                rule
-                HStack {
-                    Text(selected.map { InterfaceLanguage.text($0.state.rawValue) } ?? model.channelPolicy.displayName)
-                        .font(style.uiFont(size: 12.5)).foregroundStyle(selected?.state == .failed ? style.alert : style.secondary)
-                    Spacer()
-                    if let selected, selected.state == .pending {
-                        Button(InterfaceLanguage.text("Decline")) { model.resolveApproval(selected.id, allow: false) }
-                        Button(InterfaceLanguage.text(selected.allowLabel)) { model.resolveApproval(selected.id, allow: true) }
-                    } else if let selected, selected.state == .waiting {
-                        Button(InterfaceLanguage.text("Cancel Waiting Run")) { model.cancelWaitingRun(selected.id) }
-                    }
-                }
-                .padding(.leading, 20)
-                .padding(.trailing, 28)
-                .frame(height: 50)
+                WorkspaceEmpty(icon: .approval, title: "Nothing to approve", message: "When an agent asks to send, push or edit, its request waits here.") { EmptyView() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .foregroundStyle(style.ink).background(style.onCRT ? SeveranceDossierPalette.body : style.sidebar)
-        .frame(maxWidth: embedded ? .infinity : 740, maxHeight: embedded ? .infinity : 425)
+        .foregroundStyle(style.ink)
+        .background(style.onCRT ? SeveranceDossierPalette.body : style.sidebar)
         .onChange(of: model.approvals.first?.id) { _, id in
             if model.approvals.first?.state == .pending { selectedID = id }
         }
-        .onExitCommand(perform: close)
+        .onExitCommand { model.closeWindowOrSheet(.approvals) }
     }
 
-    private func close() { model.closeWindowOrSheet(.approvals) }
-    private var rule: some View { SurfaceRule(style: style) }
-
-    private func specification(_ label: String, value: String, icon: WorkspaceIcon) -> some View {
-        LabeledContent {
-            Text(verbatim: value).font(style.monoFont(size: 11.5))
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
-        } label: {
-            HStack(spacing: 5) {
-                CapsaGlyph(icon: icon, style: style.look.icons, size: 13)
-                Text(label).font(style.uiFont(size: 11, weight: .medium))
-            }
-            .foregroundStyle(style.mist)
+    private var policy: some View {
+        HStack(spacing: Gap.inside) {
+            WorkspacePicker(label: "Channel approvals", selection: $model.channelPolicy,
+                            options: ChannelPolicy.allCases.map { .init(value: $0, title: $0.displayName) }, fills: true)
+                .frame(width: Self.side - Gap.inside - style.gaps.group)
+                .accessibilityIdentifier("approvals.policy")
+            Text(model.channelPolicy.explanation).lineSpacing(style.scale.lineSpacing(.text)).foregroundStyle(style.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(9)
-        .workstationRegister(style, selected: false)
+        .padding(.horizontal, style.gaps.group).padding(.vertical, Gap.close)
+        .frame(minHeight: Height.header)
+    }
+
+    private func row(_ approval: WorkspaceApproval, selected: Bool) -> some View {
+        Button { InterfaceSounds.shared.press(.tab) { selectedID = approval.id } } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(approval.title).font(style.uiFont(.text, weight: .medium)).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: Gap.tight) {
+                    CapsaGlyph(icon: approval.state.icon, size: style.glyphs.inline)
+                    Text(InterfaceLanguage.text(approval.state.rawValue)).font(style.uiFont(.label))
+                }
+                .foregroundStyle(approval.state == .failed ? style.alert : style.secondary)
+            }
+            .padding(.vertical, Gap.close)
+        }
+        .buttonStyle(WorkspaceRowStyle(selected: selected, tall: true))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func detail(_ approval: WorkspaceApproval) -> some View {
+        VStack(alignment: .leading, spacing: style.gaps.group) {
+            VStack(alignment: .leading, spacing: Gap.tight) {
+                SectionTitle(approval.title).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                if let detail = approval.statusDetail {
+                    Text(verbatim: detail).foregroundStyle(approval.state == .failed ? style.alert : style.secondary)
+                }
+            }
+            if case .managedRun(let plan) = approval.action {
+                fact("Agent", [plan.provider.title, plan.agent.model.isEmpty ? InterfaceLanguage.text("Provider default") : plan.agent.model,
+                               "#" + plan.channel.name].joined(separator: " · "))
+                fact("Task", plan.ticket.text)
+                if plan.budget.reason != nil { Text(verbatim: plan.budget.message).foregroundStyle(style.alert) }
+                if let edit = plan.edit {
+                    if approval.state == .pending { say("This turn proposes changes. You decide whether to apply them.") }
+                    fact("Files", edit.paths.joined(separator: "\n"), code: true)
+                } else {
+                    say("This turn sends text to the listed provider. It cannot edit your project.")
+                }
+                WorkspaceDisclosure("Exact request and command") {
+                    Text(verbatim: approval.target).font(style.monoFont(.label)).lineSpacing(style.scale.lineSpacing(.label))
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(approval.id)
+            } else {
+                fact("Target", approval.target, code: true)
+                fact("Requested", approval.requested.formatted(date: .abbreviated, time: .shortened))
+            }
+            if approval.state == .unconfirmed { say("Check GitHub before trying this action again.") }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fact(_ label: String, _ value: String, code: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: Gap.tight) {
+            FieldLabel(label)
+            Text(verbatim: value).font(code ? style.monoFont(.text) : style.uiFont(.text)).lineSpacing(style.scale.lineSpacing(.text))
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func say(_ text: String) -> some View {
+        Text(InterfaceLanguage.text(text)).lineSpacing(style.scale.lineSpacing(.text)).foregroundStyle(style.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func answers(_ approval: WorkspaceApproval) -> some View {
+        HStack(spacing: Gap.close) {
+            Spacer(minLength: 0)
+            if approval.state == .pending {
+                WorkspaceButton("Decline") { model.resolveApproval(approval.id, allow: false) }
+                WorkspaceButton(approval.allowLabel, role: .primary) { model.resolveApproval(approval.id, allow: true) }
+            } else {
+                WorkspaceButton("Cancel Waiting Run") { model.cancelWaitingRun(approval.id) }
+            }
+        }
+        .padding(.horizontal, style.gaps.group)
+        .frame(height: Height.header)
+    }
+}
+
+private extension WorkspaceApproval.State {
+    var icon: WorkspaceIcon {
+        switch self {
+        case .pending: .question
+        case .waiting: .clock
+        case .running: .play
+        case .approved: .done
+        case .declined: .close
+        case .failed, .unconfirmed: .alert
+        }
     }
 }
 

@@ -86,7 +86,7 @@ extension SpaceRuntime {
             let ids = tab.layout.paneIDs
             return ids.enumerated().map { number, id in
                 PaneDestination(id: id, tab: tab.id, location: .init(tab: index + 1, pane: number + 1),
-                                title: "Tab \(index + 1) · Pane \(number + 1) · \(folderLabel(for: id, among: ids))")
+                                title: [InterfaceLanguage.format("Tab %@", String(index + 1)), InterfaceLanguage.format("Pane %@", String(number + 1)), folderLabel(for: id, among: ids)].joined(separator: " · "))
             }
         }
     }
@@ -103,17 +103,18 @@ extension SpaceRuntime {
             guard id != source else { return nil }
             let moves = PanePlacement.allCases.filter { paneDrop(source, to: id, placement: $0) != nil }
             guard !moves.isEmpty else { return nil }
-            return MoveTarget(id: id, title: "Pane \(index + 1) · \(folderLabel(for: id, among: ids))", placements: moves)
+            return MoveTarget(id: id, title: InterfaceLanguage.format("Pane %@", String(index + 1)) + " · " + folderLabel(for: id, among: ids), placements: moves)
         }
     }
 
     func paneStatus(_ pane: TerminalPane) -> String {
         if pane.state.surface == nil { return "Starting" }
+        if let outcome = ended[pane.id] { return outcome.word }
         if let signal = paneSignals[pane.id] {
             if let attention = signal.attention { return attention.label }
             if signal == .working || signal == .prompted { return "Working" }
         }
-        return turnPanes.contains(pane.id) ? "Working" : "Open"
+        return turnPanes.contains(pane.id) ? "Working" : "Ready"
     }
 
     func paneDrop(_ source: UUID, to target: UUID, placement: PanePlacement) -> PaneDrop? {

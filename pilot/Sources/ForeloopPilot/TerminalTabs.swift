@@ -1,5 +1,6 @@
 import ForeloopCore
 import Foundation
+import GhosttyKit
 import GhosttyTerminal
 
 struct TerminalPane: Identifiable {
@@ -16,6 +17,14 @@ struct TerminalPane: Identifiable {
         self.state = state
         self.directory = directory
         self.runsAgent = runsAgent
+    }
+
+    /// Whether a Shell is waiting at its prompt. The engine learns that from its shell integration, and says no
+    /// without it. The Swift package keeps the engine's handle to itself, so if a later version renames it Foreloop
+    /// takes the Shell to be busy and asks.
+    @MainActor var atPrompt: Bool {
+        guard let surface = state.surface, let handle = Mirror(reflecting: surface).descendant("surface") as? ghostty_surface_t else { return false }
+        return !ghostty_surface_needs_confirm_quit(handle)
     }
 }
 

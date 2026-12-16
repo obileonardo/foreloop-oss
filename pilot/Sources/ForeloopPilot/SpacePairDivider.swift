@@ -1,4 +1,5 @@
 import AppKit
+import ForeloopCore
 import SwiftUI
 
 /// The rule stays two points wide, with a wider mouse target and a keyboard-adjustable grip.
@@ -8,8 +9,8 @@ struct SpacePairDivider: View {
     let usableWidth: CGFloat
     let preview: (Double?) -> Void
     let save: (Double) -> Void
-    var label = "Left Space width"
-    var hint = "Resize the two Spaces"
+    var label = InterfaceLanguage.text("Left Space width")
+    var hint = InterfaceLanguage.text("Resize the two Spaces")
     @FocusState private var focused: Bool
     @State private var start: Double?
     @State private var hover = false
@@ -17,14 +18,14 @@ struct SpacePairDivider: View {
     var body: some View {
         ZStack {
             Rectangle().fill(style.spacePairRule).frame(width: 2)
-            HStack(spacing: 2) {
+            HStack(spacing: Gap.hair) {
                 Rectangle().frame(width: 1, height: 13)
                 Rectangle().frame(width: 1, height: 13)
             }
             .foregroundStyle(style.ink)
             .frame(width: 10, height: 28)
             .background(style.elevated)
-            .overlay { Rectangle().strokeBorder(focused ? style.focus : style.spacePairRule, lineWidth: focused ? 2 : 1) }
+            .overlay { Rectangle().strokeBorder(focused ? style.focus : style.spacePairRule, lineWidth: focused ? LineWeight.strong : LineWeight.rule) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -56,7 +57,7 @@ struct SpacePairDivider: View {
         }
         .accessibilityRepresentation {
             Slider(value: Binding(get: { fraction }, set: { save($0) }), in: 0.35...0.65, step: 0.05) { Text(label) }
-                .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+                .accessibilityValue(InterfaceLanguage.format("%@ percent", String(Int((fraction * 100).rounded()))))
         }
         .help(hint)
     }
