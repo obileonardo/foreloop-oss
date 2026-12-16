@@ -7,6 +7,7 @@ All notable public releases of Foreloop are documented here. Foreloop is pre-1.0
 - In Agents, choose Preview to review a saved agent's Space, model and unsupported settings. Direct launch stays blocked because an interactive terminal cannot enforce the permission policy. Open Channels for managed runs.
 - Keep public updates on the public feed even when bundle metadata is missing.
 - Wrap the missing CLI title in narrow panes and identify the agent in the spoken labels for Install, Install Guide and Remove from Bar.
+- Remove the build machine’s unused Xcode search path before signing. Avoid repeating identical setting names in spoken labels.
 - Test pane exit timing and draft cancellation independently of machine speed.
 
 ## v0.1.10
