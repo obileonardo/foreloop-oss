@@ -3,7 +3,6 @@ import Foundation
 
 /// Run on a utility task. Never invoke a shell or inherit project credentials or search paths.
 public struct PrivateUpdateService: Sendable {
-    private static let defaultRepository = "obileonardo/foreloop"
     public let channel: PrivateUpdate.Channel
     public let repository: String
     public var isPublic: Bool { channel == .public }
@@ -21,7 +20,7 @@ public struct PrivateUpdateService: Sendable {
         let rawRepo = bundle.object(forInfoDictionaryKey: "ForeloopUpdateRepository") as? String ?? Self.defaultRepository
         repository = PrivateUpdate.validRepository(rawRepo) ?? Self.defaultRepository
         let rawChannel = (bundle.object(forInfoDictionaryKey: "ForeloopUpdateChannel") as? String)?.lowercased()
-        channel = rawChannel == "public" ? .public : .private
+        channel = rawChannel.flatMap(PrivateUpdate.Channel.init(rawValue:)) ?? Self.defaultChannel
         gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first(where: FileManager.default.isExecutableFile)
     }
 

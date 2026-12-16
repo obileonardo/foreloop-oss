@@ -1475,3 +1475,15 @@
 "Shade to title bar" = "Réduire à la barre de titre";
 "Restore default size" = "Rétablir la taille par défaut";
 "Expand window" = "Agrandir la fenêtre";
+"Launch preview" = "Aperçu du lancement";
+"Save your changes to preview this agent." = "Enregistrez vos modifications pour afficher l’aperçu de cet agent.";
+"Restore this agent to preview its settings." = "Restaurez cet agent pour prévisualiser ses réglages.";
+"Channel only" = "Canaux uniquement";
+"Unsupported" = "Non pris en charge";
+"Settings excluded from this Space" = "Réglages exclus de cet espace";
+"Launch blocked. A terminal Space can’t enforce this agent’s permissions." = "Lancement bloqué. Un espace de terminal ne peut pas faire respecter les autorisations de cet agent.";
+"Permissions" = "Autorisations";
+"Writable folders (%@)" = "Dossiers accessibles en écriture (%@)";
+"Budget (%@)" = "Budget (%@)";
+"Context files (%@)" = "Fichiers de contexte (%@)";
+"Open Channels" = "Ouvrir les canaux";

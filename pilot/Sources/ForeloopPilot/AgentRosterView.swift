@@ -15,7 +15,8 @@ struct AgentRosterView: View {
     @State private var error: String?
     @State private var starter: AgentProfile?
     @State private var showModels = false
-    @State private var showPolicy = false
+    private enum Page { case profile, policy, preview }
+    @State private var page = Page.profile
     @State private var seats: [WorkMethodProject.Seat] = []
 
     private var profiles: [AgentProfile] {
@@ -39,11 +40,11 @@ struct AgentRosterView: View {
 
     var body: some View {
         WorkspacePage(title: "Agents", icon: .agents) {
-            WorkspaceTabs(label: "Agent", selection: Binding(get: { showPolicy }, set: { value in
-                showPolicy = value
-                InterfaceSounds.shared.play(value ? .agentPolicy : .profile)
-            }), options: [.init(value: false, title: InterfaceLanguage.text("Profile"), identifier: "agent.profile"),
-                          .init(value: true, title: InterfaceLanguage.text("Context and permissions"), identifier: "agent.policy")])
+            WorkspaceTabs(label: "Agent", selection: $page, options: [
+                .init(value: .profile, title: InterfaceLanguage.text("Profile"), identifier: "agent.profile"),
+                .init(value: .policy, title: InterfaceLanguage.text("Context and permissions"), identifier: "agent.policy"),
+                .init(value: .preview, title: InterfaceLanguage.text("Preview"), identifier: "agent.preview")
+            ], cue: { $0 == .policy ? .agentPolicy : $0 == .profile ? .profile : .tab })
         } actions: {
             WorkspaceButton("New Agent", icon: .plus) {
                 filter = ""
@@ -151,9 +152,16 @@ struct AgentRosterView: View {
             }
             .accessibilityIdentifier("agent.discard")
         }
-        WorkspaceButton("Save Agent", role: .primary, action: save)
-            .accessibilityIdentifier("agent.save")
-            .disabled(unnamed)
+        if page == .preview, let source, !edit.differs(from: source) {
+            if source.archivedAt == nil, ChannelProvider(rawValue: source.platformID) != nil {
+                WorkspaceButton("Open Channels", role: .primary) { model.showWorkspacePage(.channels) }
+                    .accessibilityIdentifier("agent.preview.channels")
+            }
+        } else {
+            WorkspaceButton("Save Agent", role: .primary, action: save)
+                .accessibilityIdentifier("agent.save")
+                .disabled(unnamed)
+        }
     }
 
     // MARK: The profile
@@ -163,7 +171,11 @@ struct AgentRosterView: View {
         let tight = size.height < 500
         let margin = compact ? style.gaps.group : style.gaps.page
         let sheet = VStack(alignment: .leading, spacing: tight ? Gap.close : compact ? Gap.inside : style.gaps.section) {
-            if showPolicy { policy(compact: compact) } else { profile(compact: compact, tight: tight, width: min(style.grid.content, size.width - 2 * margin)) }
+            switch page {
+            case .profile: profile(compact: compact, tight: tight, width: min(style.grid.content, size.width - 2 * margin))
+            case .policy: policy(compact: compact)
+            case .preview: launchPreview(compact: compact)
+            }
         }
         .frame(maxWidth: style.grid.content, alignment: .leading)
         .padding(.horizontal, margin).padding(.vertical, tight ? Gap.close : compact ? Gap.inside : margin)
@@ -173,7 +185,7 @@ struct AgentRosterView: View {
             sheet.frame(maxHeight: .infinity, alignment: .top)
             WorkspaceScroll { sheet }.scrollIndicators(.visible)
         }
-        .id(showPolicy)
+        .id(page)
     }
 
     @ViewBuilder private func profile(compact: Bool, tight: Bool, width: CGFloat) -> some View {
@@ -283,6 +295,74 @@ struct AgentRosterView: View {
         }
     }
 
+    // MARK: Launch preview
+
+    @ViewBuilder private func launchPreview(compact: Bool) -> some View {
+        let space = model.spaces.first { $0.id == source?.platformID }
+        let preview = AgentLaunchPreview(saved: source, draft: edit, resolution: space?.resolution)
+        SectionHeader("Launch preview")
+        switch preview {
+        case .needsSave:
+            previewNote("Save your changes to preview this agent.", id: "agent.preview.save")
+        case .archived:
+            previewNote("Restore this agent to preview its settings.", id: "agent.preview.restore")
+        case let .blocked(installed, modelSupport, settings):
+            if let agent = source {
+                HStack(alignment: .top, spacing: style.gaps.page) {
+                    PortraitIdentity(agent: agent, style: style, compact: compact, animated: false)
+                    VStack(alignment: .leading, spacing: style.gaps.group) {
+                        field("Space") {
+                            previewValue(platformName(agent.platformID), status: installed ? "Installed" : "Not installed")
+                        }
+                        field("Default model") {
+                            switch modelSupport {
+                            case .providerDefault: previewValue(InterfaceLanguage.text("Provider default"))
+                            case .managedOnly: previewValue(agent.model, status: "Channel only")
+                            case .unsupported: previewValue(agent.model, status: "Unsupported")
+                            }
+                        }
+                        field("Settings excluded from this Space") {
+                            previewValue(settings.map(settingName).joined(separator: " · "))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                WorkspaceRule(.quiet)
+                previewNote("Launch blocked. A terminal Space can’t enforce this agent’s permissions.", id: "agent.preview.blocked")
+            }
+        }
+    }
+
+    private func previewValue(_ value: String, status: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Gap.inside) {
+            Text(verbatim: value).font(style.uiFont(.text)).foregroundStyle(style.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let status {
+                Text(verbatim: "·").foregroundStyle(style.secondary).accessibilityHidden(true)
+                FieldLabel(status).fixedSize()
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func previewNote(_ message: String, id: String) -> some View {
+        Text(verbatim: InterfaceLanguage.text(message))
+            .font(style.uiFont(.text, weight: .medium)).foregroundStyle(style.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(id)
+    }
+
+    private func settingName(_ setting: AgentLaunchPreview.Setting) -> String {
+        switch setting {
+        case .permissions: InterfaceLanguage.text("Permissions")
+        case .folders(let count): InterfaceLanguage.format("Writable folders (%@)", String(count))
+        case .budget(let limit): InterfaceLanguage.format("Budget (%@)", (Double(limit) / 100).formatted(.percent))
+        case .role: InterfaceLanguage.text("Role")
+        case .instructions: InterfaceLanguage.text("Instructions")
+        case .context(let count): InterfaceLanguage.format("Context files (%@)", String(count))
+        }
+    }
+
     // MARK: Starting points
 
     /// Four ready agents and every Work Method seat, to begin from. Choosing one over writing of your own asks first.
@@ -377,7 +457,7 @@ struct AgentRosterView: View {
     private func load(_ profile: AgentProfile?) {
         let edit = model.agentDrafts.open(profile)
         showModels = false
-        showPolicy = false
+        page = .profile
         starter = nil
         selected = profile?.id
         draft = edit.profile

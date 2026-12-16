@@ -142,10 +142,20 @@ func changeBeforeReadingIsNeverSavedAsTheStartingPoint(_ change: String) throws 
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: archive)
     unsent.send()
     #expect(try await unsent.checkpoint().count == 1)
-    let cancelled = PromptCheckpoint(project: f.project, versions: f.versions)
-    cancelled.cancel()
+}
+
+@Test func cancelledDraftDoesNotRetryWhenSent() async throws {
+    let f = try RequestFixture()
+    defer { try? FileManager.default.removeItem(at: f.base) }
+    // Keep capture from finishing before cancel, even if the caller is descheduled.
+    let cancelled = try f.versions.withArchive(f.project) { _ in
+        let draft = PromptCheckpoint(project: f.project, versions: f.versions)
+        draft.cancel()
+        return draft
+    }
     cancelled.send()
     await #expect(throws: PromptCheckpoint.Missed.self) { try await cancelled.checkpoint() }
+    #expect(try f.versions.history(project: f.project).isEmpty)
 }
 
 @Test func restorePointReachesEveryPartOfItsRequest() throws {

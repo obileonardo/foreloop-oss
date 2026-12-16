@@ -90,7 +90,8 @@ struct MissingCLICard: View {
             HStack(alignment: .center, spacing: Gap.inside) {
                 AgentMarkTile(spaceID: space.id, style: style, size: 38)
                 VStack(alignment: .leading, spacing: Gap.hair) {
-                    SectionTitle(InterfaceLanguage.format("%@ isn’t installed", definition.cliName))
+                    SectionTitle(InterfaceLanguage.format("%@ isn’t installed", definition.cliName), lineLimit: nil)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !definition.summary.isEmpty {
                         Text(verbatim: InterfaceLanguage.text(definition.summary))
                             .font(style.uiFont(.text))
@@ -108,18 +109,21 @@ struct MissingCLICard: View {
                 if model.installingSpaceIDs.contains(space.id) {
                     WorkspaceProgress(label: "Installing")
                 } else if plan != nil {
-                    WorkspaceButton("Install…", icon: .download, role: .primary) {
+                    WorkspaceButton("Install…", icon: .download, role: .primary,
+                                    spoken: InterfaceLanguage.format("Install %@", definition.cliName)) {
                         model.requestInstall(spaceID: space.id)
                     }
                 }
                 if let guide {
-                    WorkspaceButton("Install Guide", icon: .externalLink) {
+                    WorkspaceButton("Install Guide", icon: .externalLink,
+                                    spoken: InterfaceLanguage.format("Open the %@ install guide", definition.cliName)) {
                         model.openTerminalLink(.browser(guide))
                     }
                 }
                 if !compact { Spacer(minLength: Gap.close) }
                 if space.id != SpaceBar.permanentID {
-                    WorkspaceButton("Remove from Bar", role: .quiet) {
+                    WorkspaceButton("Remove from Bar", role: .quiet,
+                                    spoken: InterfaceLanguage.format("Remove %@ from the bar", definition.name)) {
                         model.removeSpace(id: space.id)
                     }
                 }
