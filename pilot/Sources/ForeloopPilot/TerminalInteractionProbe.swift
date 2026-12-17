@@ -1193,7 +1193,7 @@ struct TerminalInteractionProbe {
             await ProbeControls.exposeNativeHierarchy()
             try await Task.sleep(for: .milliseconds(180))
             try capture("before-\(layout.rawValue)-\(preset.rawValue)")
-            try await controls.press("Preview Handoff")
+            try await controls.press("handoff.preview")
             _ = try await controls.element("Open New Tab", enabledOnly: true)
             try await Task.sleep(for: .milliseconds(200))
             try capture("move-\(layout.rawValue)-\(preset.rawValue)")
@@ -1496,7 +1496,7 @@ struct TerminalInteractionProbe {
         }
         try "---\nname: batch-runs\ndescription: Process local fixtures in batches.\n---\n# Batch Runs\n\nReview inputs before running.\n"
             .write(to: canonical.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
-        try "# File review\n".write(to: another.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        try "---\nname: archive-review\n---\n# File review\n".write(to: another.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(at: adapter.appendingPathComponent("batch-runs"), withDestinationURL: canonical)
         let projectURL = home.appendingPathComponent("Skills Project", isDirectory: true)
         try FileManager.default.createDirectory(at: projectURL, withIntermediateDirectories: true)
@@ -1517,19 +1517,34 @@ struct TerminalInteractionProbe {
         let invocationCount = try await checkSkillRelay(project: projectURL)
         let roots = SkillLibrary.localRoots(home: home, projects: [])
         let scan = try SkillLibrary.scan(roots)
-        try require(scan.map(\.name) == ["batch-runs", "file-review"]
-                    && scan.first?.locations.map(\.label) == ["Shared", "Claude Code"],
+        try require(scan.map(\.name) == ["archive-review", "batch-runs"]
+                    && scan.last?.locations.map(\.label) == ["Shared", "Claude Code"],
                     "The catalog did not deduplicate the canonical skill")
         guard let registered = model.projects.entry(at: projectURL.resolvingSymlinksInPath().path),
-              let skill = scan.first else { throw Failure("The skill project was unavailable") }
+              let skill = scan.last else { throw Failure("The skill project was unavailable") }
         try SkillLinks.link(skill, target: .gemini, project: registered)
         let linked = try SkillLinks.status(skill, target: .gemini, project: registered)
         try require(linked == .managed, "Project skill linkage was not recognized")
         guard let sheet = window.openModal else { throw Failure("Skills sheet unavailable") }
+        try await waitForVisible(["archive-review", "File review"], in: sheet)
         (sheet.firstResponder as? NSTextView)?.insertText("batch", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitForVisible(["batch-runs", "Process local fixtures"], in: sheet)
         try await sendShortcut("\r", keyCode: kVK_Return, modifiers: [], targetWindow: sheet)
         let noun = invocationCount == 1 ? "invocation" : "invocations"
-        try await waitForVisible(["Claude Code", "\(invocationCount) \(noun)", "Idle", "Not tracked"], in: sheet)
+        // Read the exact digit from the rendered control. OCR can confuse a single invocation with a letter.
+        do {
+            await ProbeControls.exposeNativeHierarchy()
+            let activity = try await ProbeControls(window: sheet).element("skill-activity")
+            try await wait(for: "Skills activity did not expose the invocation count and state") {
+                let value = activity.value(forKey: "accessibilityValue")
+                let headline = value as? String ?? (value as? NSAttributedString)?.string ?? ""
+                return headline.contains("Claude Code") && headline.contains("\(invocationCount) \(noun)") && headline.contains("Idle")
+            }
+            try await waitForVisible(["Claude Code", "invocation", "Idle", "Not tracked"], in: sheet)
+        } catch {
+            try capture(sheet)
+            throw error
+        }
         try capture(sheet)
         try SkillLinks.unlink(skill, target: .gemini, project: registered)
         let cleared = try SkillLinks.status(skill, target: .gemini, project: registered)
@@ -1936,7 +1951,7 @@ struct TerminalInteractionProbe {
         guard let sheet = window.openModal, let runtime = model.spaces.first(where: { $0.id == "claude" }) else {
             throw Failure("The MCP fixture has no sheet or Claude adapter")
         }
-        try await pressVisible("Directory", in: sheet)
+        // The directory is now the initial view of All servers.
         try await waitForVisible(["Partly disabled", "design-docs", "All servers"], in: sheet)
         try capture(sheet)
         try await pressVisible("design-docs", in: sheet)
@@ -1954,7 +1969,11 @@ struct TerminalInteractionProbe {
         runtime.updateResolution(CLIResolution(binaryPath: fixture.path))
         defer { runtime.updateResolution(originalResolution) }
         let marker = URL(fileURLWithPath: fixture.path + ".ran")
-        try await pressVisible("Check Health", in: sheet)
+        guard let registration = result.first(where: { $0.platform == .claude }) else {
+            throw Failure("Missing Claude fixture registration")
+        }
+        await ProbeControls.exposeNativeHierarchy()
+        try await ProbeControls(window: sheet).press("mcp.check." + registration.id)
         try await waitForVisible(["Check design-docs", "claude mcp get design-docs"], in: sheet)
         try require(!FileManager.default.fileExists(atPath: marker.path), "The provider ran before confirmation")
         try await pressVisible("Check Health", in: sheet)

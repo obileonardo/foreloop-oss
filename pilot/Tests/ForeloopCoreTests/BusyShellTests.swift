@@ -69,7 +69,7 @@ private extension QuitProcessCensus {
     /// A job at the prompt is work too, and the census says nothing is in front of the Shell.
     @Test func aJobBehindThePromptIsBusyButNotInFront() async throws {
         let census = try await shell(["/bin/bash", "--norc", "-i"], typing: "/bin/sleep 44 &\n") { $0.commands.contains("sleep 44") }
-        #expect(census.busyShells(excluding: []).values.contains(.init(command: "sleep 44", inFront: false)))
+        #expect(census.busyShells(excluding: []).values.contains(.init(command: "sleep 44", inFront: false, shellOnly: false)))
     }
 
     /// Programs such as an agent or a multiplexer open terminals of their own. Those are not panes.

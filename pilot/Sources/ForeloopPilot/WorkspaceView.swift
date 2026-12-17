@@ -471,7 +471,7 @@ struct WorkspaceView: View {
             terminalSurfaces.frame(width: terminalWidth).clipped()
             if let preview {
                 Rectangle().fill(style.spacePairRule).frame(width: 2)
-                ProjectPreviewPane(preview: preview, style: style) { model.closeProjectPreview() }
+                ProjectPreviewPane(preview: preview, style: style, model: model) { model.closeProjectPreview() }
                     .frame(width: usable - terminalWidth).clipped()
             }
         }

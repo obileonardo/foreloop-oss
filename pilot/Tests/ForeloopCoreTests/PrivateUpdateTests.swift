@@ -1,3 +1,4 @@
+import CryptoKit
 @testable import ForeloopCore
 import Foundation
 import Testing
@@ -96,5 +97,93 @@ private func fixture(_ version: String = "0.1.10", tag: String? = nil, count: In
         "https://127.0.0.1/Foreloop.zip",
     ] {
         #expect(!PrivateUpdate.allowedPublicDownloadURL(try #require(URL(string: rejected))))
+    }
+}
+
+@Test func slowPrivateAssetKeepsGoingWhileItMakesProgress() {
+    var transfer = PrivateAssetProgress(start: 100, limit: 16_000_000)
+    for minute in 1...11 {
+        #expect(transfer.accepts(UInt64(minute * 1_000_000), at: 100 + Double(minute * 60)) == true)
+    }
+    #expect(transfer.accepts(16_000_000, at: 800) == true)
+    #expect(transfer.accepts(16_000_001, at: 801) == false)
+}
+
+@Test func privateAssetStopsOnStallRegressionOrAbsoluteDeadline() {
+    var stalled = PrivateAssetProgress(start: 20, limit: 500)
+    #expect(stalled.accepts(55, at: 90) == true)
+    #expect(stalled.accepts(55, at: 269) == true)
+    #expect(stalled.accepts(55, at: 270) == false)
+    var shrinking = PrivateAssetProgress(start: 0, limit: 500)
+    #expect(shrinking.accepts(100, at: 2) == true)
+    #expect(shrinking.accepts(99, at: 3) == false)
+    var trickle = PrivateAssetProgress(start: 500, limit: 500)
+    for minute in 1...29 {
+        #expect(trickle.accepts(UInt64(minute), at: 500 + Double(minute * 60)) == true)
+    }
+    #expect(trickle.accepts(30, at: 2300) == false)
+}
+
+@Test func incomingUpdateMustKeepBothTheRepositoryAndTheChannel() {
+    let service = PrivateUpdateService(bundle: Bundle(for: NSObject.self))
+    let other = service.isPublic ? "private" : "public"
+    let channel = "ForeloopUpdateChannel", repository = "ForeloopUpdateRepository"
+    let current = [channel: service.channel.rawValue, repository: service.repository]
+    #expect(service.matchesDistribution(current))
+    #expect(!service.matchesDistribution([channel: other, repository: service.repository]))
+    #expect(!service.matchesDistribution([channel: service.channel.rawValue, repository: "fixture/other"]))
+    #expect(!service.matchesDistribution([repository: service.repository]))
+    #expect(!service.matchesDistribution([channel: service.channel.rawValue]))
+}
+
+@Test func failedInstallsPreserveTheOriginalAndCleanStaging() throws {
+    let files = FileManager.default
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let app = root.appendingPathComponent("Foreloop.app")
+    let candidate = root.appendingPathComponent("Incoming/Foreloop.app")
+    defer { try? files.removeItem(at: root) }
+    func makeFixture(_ bundle: URL, version: String) throws {
+        let contents = bundle.appendingPathComponent("Contents")
+        try files.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        let metadata = ["CFBundleIdentifier": "com.elvisobi.foreloop.pilot", "CFBundleExecutable": "ForeloopPilot",
+                        "ForeloopBuildVariant": "daily", "CFBundleVersion": "1", "LSMinimumSystemVersion": "13.0",
+                        "CFBundleShortVersionString": version, "ForeloopUpdateChannel": "public",
+                        "ForeloopUpdateRepository": "fixture/updates"]
+        let data = try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        try Data(version.utf8).write(to: contents.appendingPathComponent("MacOS/ForeloopPilot"))
+    }
+    try makeFixture(app, version: "0.1.9")
+    try makeFixture(candidate, version: "0.1.10")
+    let bundle = try #require(Bundle(url: app))
+    let service = PrivateUpdateService(bundle: bundle)
+    #expect(service.isPublic && service.repository == "fixture/updates")
+    let zip = root.appendingPathComponent("unsigned.zip")
+    let archive = Process()
+    archive.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    archive.arguments = ["-c", "-k", "--keepParent", candidate.path, zip.path]
+    try archive.run()
+    archive.waitUntilExit()
+    try #require(archive.terminationStatus == 0)
+    let data = try Data(contentsOf: zip)
+    let digest = "sha256:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    let release = try fixture(digest: digest, size: data.count)
+    let available = try PrivateUpdate.available(in: release, running: "0.1.9")
+    let offer = try #require(available)
+    let original = try files.attributesOfItem(atPath: app.path)[.systemFileNumber] as? NSNumber
+    for failure in [UpdateFailure.unavailable, .unsafeArchive, .wrongApp] {
+        #expect(throws: failure) {
+            try service.installBesideApp(offer) { temporary in
+                if failure == .unavailable { throw UpdateFailure.unavailable }
+                let file = temporary.appendingPathComponent("release.zip")
+                try (failure == .unsafeArchive ? Data(data.dropLast()) : data).write(to: file)
+                return file
+            }
+        }
+        let current = try files.attributesOfItem(atPath: app.path)[.systemFileNumber] as? NSNumber
+        #expect(current == original && original != nil)
+        #expect(try Data(contentsOf: app.appendingPathComponent("Contents/MacOS/ForeloopPilot")) == Data("0.1.9".utf8))
+        let leftovers = try files.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".Foreloop-update-") }
+        #expect(leftovers.isEmpty)
     }
 }

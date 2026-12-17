@@ -97,18 +97,24 @@ struct ForeloopPilotApp: App {
         usesQuotaFixture = probeDirectory != nil && arguments.contains("--probe-quota-fixture")
         // A probe reads usage on showing a Space only when it tests that read.
         let readsOnShow = probeDirectory == nil || usesQuotaFixture || arguments.contains("--probe-quota")
+        let readsPlan = probeDirectory == nil
         if usesQuotaFixture {
-            // A weekly-only plan (Codex on Elvis's plan), a plan at and past its limits, or the usual 5-hour and weekly.
+            // A fixture can change while a single Space remains selected.
+            let secondReading = arguments.contains("--probe-meter-refresh")
+                ? probeDirectory?.appendingPathComponent("second-reading") : nil
             let highUsage = arguments.contains("--probe-quota-worst")
             let plan = arguments.contains("--probe-quota-weekly-only") ? "weekly" : highUsage ? "worst" : "both"
             _model = StateObject(wrappedValue: PilotModel(lookURL: settings, projectsURL: projects,
                                                          terminalSettingsURL: terminalSettings, usageReader: { space, _ in
                 if space != "codex" { return Self.usageCommandFixture(spaceID: space, plan: highUsage ? "worst" : plan) }
+                if let secondReading, FileManager.default.fileExists(atPath: secondReading.path) {
+                    return UsageSample(quotaPercent: 46, windowMinutes: 10_080, reset: nil, sampledAt: .now, plan: .pro100)
+                }
                 return switch plan {
                 case "weekly":
                     UsageSample(quotaPercent: highUsage ? 95 : 34, windowMinutes: 10_080,
                                 reset: .now.addingTimeInterval(6 * 86_400 + 18_000),
-                                sampledAt: highUsage ? .now.addingTimeInterval(-25 * 60) : .now)
+                                sampledAt: highUsage ? .now.addingTimeInterval(-25 * 60) : .now, plan: .pro100)
                 case "worst":
                     // Codex reports the weekly window first and past its limit; the 5-hour window sits at 0.
                     // Sampled 20 minutes ago, so every layout must say the reading is stale.
@@ -126,7 +132,7 @@ struct ForeloopPilotApp: App {
             let budgetFixture = arguments.contains("--probe-managed-channel-run")
                 ? probeDirectory?.appendingPathComponent("fixture-agent-budget.json") : nil
             _model = StateObject(wrappedValue: PilotModel(lookURL: settings, projectsURL: projects, terminalSettingsURL: terminalSettings,
-                                                         readsUsageOnShow: readsOnShow, managedBudgetReader: { _ in
+                                                         readsUsageOnShow: readsOnShow, readsClaudePlan: readsPlan, managedBudgetReader: { _ in
                 guard let budgetFixture, let input = try? FileHandle(forReadingFrom: budgetFixture) else { return nil }
                 defer { try? input.close() }
                 guard let data = try? input.read(upToCount: 513), data.count <= 512 else { return nil }
@@ -183,6 +189,7 @@ struct ForeloopPilotApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     model.refreshSecureKeyboardEntry()
                     model.clearBackgroundWait()
+                    model.refreshVisibleMeters(returning: true)
                     updates.checkIfDue()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
@@ -506,7 +513,7 @@ struct ForeloopPilotApp: App {
     }
 
     @MainActor
-    private func measureIdleSpaces(in directory: URL) async throws {
+    private func measureIdleSpaces(in directory: URL, background: Bool = false) async throws {
         let states = model.spaces.compactMap(\.terminalState)
         let started = ProcessInfo.processInfo.systemUptime
         let cpu = clock()
@@ -529,9 +536,10 @@ struct ForeloopPilotApp: App {
         let fraction = Double(clock() - cpu) / Double(CLOCKS_PER_SEC) / elapsed
         let report = String(format: "Four idle shells, %.1f s. Peak memory footprint %.1f MiB. Mean process CPU %.2f%% of one core. Foreground %d of 90 samples.\n",
                             elapsed, peak, 100 * fraction, foreground)
-        try report.write(to: directory.appendingPathComponent("sustained.txt"), atomically: true, encoding: .utf8)
-        guard foreground == 90, peak > 0, peak < 300 else {
-            throw TerminalInteractionProbe.Failure("Idle run exceeded the budget or lost foreground focus")
+        let filename = background ? "background-idle.txt" : "sustained.txt"
+        try report.write(to: directory.appendingPathComponent(filename), atomically: true, encoding: .utf8)
+        guard foreground == (background ? 0 : 90), peak > 0, peak < 300 else {
+            throw TerminalInteractionProbe.Failure("Idle run exceeded the budget or changed focus")
         }
     }
 
@@ -569,6 +577,16 @@ struct ForeloopPilotApp: App {
                 }
                 model.closeSheet()
                 guard model.activeSpace.tabs.count == count else { throw CocoaError(.userCancelled) }
+                finishProbe()
+                return
+            }
+            if ProcessInfo.processInfo.arguments.contains("--probe-background-idle") {
+                guard !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-background"),
+                      !usesQuotaFixture, !ProcessInfo.processInfo.arguments.contains("--probe-quota") else {
+                    throw CocoaError(.userCancelled)
+                }
+                try await FourSpaceProbe(model: model, directory: directory).run()
+                try await measureIdleSpaces(in: directory, background: true)
                 finishProbe()
                 return
             }
@@ -980,6 +998,11 @@ struct ForeloopPilotApp: App {
             if !BuildVariant.isDaily, ProcessInfo.processInfo.arguments.contains("--probe-layout-picker") {
                 let probe = TerminalInteractionProbe(model: model, shell: shell, window: window, directory: directory)
                 try await probe.checkLayoutPickers { try capture(window, in: directory, as: $0) }
+                finishProbe()
+                return
+            }
+            if !BuildVariant.isDaily, usesQuotaFixture, ProcessInfo.processInfo.arguments.contains("--probe-quota-only") {
+                try await probeQuota(in: directory, window: window)
                 finishProbe()
                 return
             }
@@ -2338,7 +2361,7 @@ struct ForeloopPilotApp: App {
         }
         model.selectSpace(id: "shell")
         guard model.activeUsage == nil, model.activeMemory != nil else { throw CocoaError(.fileReadCorruptFile) }
-        // Showing it again within five minutes reads nothing more.
+        // An immediate round trip coalesces with the previous read.
         model.selectSpace(id: "codex")
         guard model.activeUsage == sample, !model.isRefreshingUsage else { throw CocoaError(.fileReadCorruptFile) }
         let windows = sample.windows.map { "\(UsageWindowName.full(minutes: $0.windowMinutes)) \($0.quotaPercent)%" }
@@ -2377,6 +2400,14 @@ struct ForeloopPilotApp: App {
             if !arguments.contains("--probe-quota-weekly-only") && !staleFixture {
                 guard sample.quotaPercent == 73, sample.windowMinutes == 300, sample.secondary?.quotaPercent == 61,
                       sample.secondary?.windowMinutes == 10_080 else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            if arguments.contains("--probe-meter-refresh") {
+                guard model.activePlan == .pro100, sample.quotaPercent == 34 else { throw CocoaError(.fileReadCorruptFile) }
+                try Data().write(to: directory.appendingPathComponent("second-reading"))
+                model.readUsageIfStale(at: .now.addingTimeInterval(31), returning: false)
+                for _ in 0..<50 where model.isRefreshingUsage { try await Task.sleep(for: .milliseconds(100)) }
+                guard model.activeUsage?.quotaPercent == 46, model.activePlan == .pro100,
+                      model.activeSpace.terminalState == nil else { throw CocoaError(.fileReadCorruptFile) }
             }
             model.showInlineMeters = true
             model.selectLook(.midnightGlass)

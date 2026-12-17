@@ -570,15 +570,20 @@ final class PilotModel: ObservableObject {
     @Published private var commandUsage: [String: UsageSample] = [:]
     @Published private var usageReadsInProgress: Set<String> = []
     @Published private var usageReadsFailed: Set<String> = []
-    /// When each Space's usage was last read, by the person or on showing the Space, so showing it again doesn't
-    /// re-read.
+    /// Start time for automatic refresh throttling, including unsuccessful requests.
     private var usageLastRead: [String: Date] = [:]
     /// Whether showing a Space reads its usage by itself. Probes turn it off unless they test that read, so a probe
     /// never reaches the network it didn't ask for.
     private let readsUsageOnShow: Bool
-    /// This Mac's memory, the Shell Space's meter. Sampled every two seconds while a Foreloop window is on screen, and
+    private let readsClaudePlan: Bool
+    private var claudePlanChecked: Date?
+    @Published private var claudePlan: MeterPlan?
+    var activePlan: MeterPlan? { activeSpaceID == "claude" ? claudePlan : activeUsage?.plan }
+
+    /// This Mac's memory, the Shell Space's meter. Sampled every second while a Foreloop window is on screen, and
     /// published only when a printed value changes.
     @Published private(set) var systemMemory: SystemMemory?
+    private(set) var lastMemorySample: Date?
     @Published var look: WorkspaceLook {
         didSet {
             guard look != oldValue else { return }
@@ -643,6 +648,7 @@ final class PilotModel: ObservableObject {
     private var appearanceObservation: NSKeyValueObservation?
     private let lookURL: URL?
     private let projectsURL: URL?
+    private lazy var previewHistory = projectsURL.map { PreviewHistory(root: $0.deletingLastPathComponent()) }
     let projectWork = ProjectWorkTracker()
     let terminalSettingsURL: URL?
     private let canWriteProjects: Bool
@@ -664,6 +670,7 @@ final class PilotModel: ObservableObject {
     /// Each agent session's attention relay, by pane (D-046).
     private var attentionRelays: [UUID: AttentionRelay] = [:]
     /// The conversation each agent pane is in, as its agent last said. A pane whose agent says nothing has no entry.
+    @Published var paneResumeChoices: [UUID: QuitRecovery.ResumeChoice] = [:]
     var conversations: [UUID: PaneConversation] = [:]
     private var grokSharesService = false
     /// Watches each relay's folder, so a signal reaches its Space as it lands rather than at the next refresh.
@@ -861,22 +868,47 @@ final class PilotModel: ObservableObject {
         if !automatic { InterfaceSounds.shared.play(.refresh) }
         usageReadsInProgress.insert(id)
         usageReadsFailed.remove(id)
-        usageLastRead[id] = .now
+        let started = Date.now
+        usageLastRead[id] = started
         Task {
-            if let reading = await usageReader(id, binary) {
+            defer { usageReadsInProgress.remove(id) }
+            let reading = await usageReader(id, binary)
+            guard usageLastRead[id] == started,
+                  spaces.first(where: { $0.id == id })?.resolution.binaryPath == binary else { return }
+            if let reading {
                 commandUsage[id] = reading
                 archiveUsage(reading, platform: id)
             } else {
                 usageReadsFailed.insert(id)
             }
-            usageReadsInProgress.remove(id)
         }
     }
 
-    /// Reads a Space's usage when it is shown with no reading or a stale one, at most once every five minutes. It is
-    /// the same read as Refresh, each CLI's own documented one: no prompt, no turn, no tokens.
-    func readUsageIfStale(at date: Date = .now) {
+    /// A status check is independent of Claude's optional session relay. No identity or raw output is retained.
+    private func readClaudePlan(at date: Date) {
+        guard readsClaudePlan, activeSpaceID == "claude", let binary = activeSpace.resolution.binaryPath,
+              claudePlanChecked.map({ date.timeIntervalSince($0) >= 300 || date < $0 }) ?? true else { return }
+        claudePlanChecked = date
+        Task {
+            let plan = await Task.detached(priority: .utility) { () -> MeterPlan? in
+                guard let result = CLIQuery.run(binary, arguments: ["auth", "status"], directory: .temporaryDirectory),
+                      result.code == 0 else { return nil }
+                return MeterPlan.claude(status: result.bytes)
+            }.value
+            if claudePlanChecked == date { claudePlan = plan }
+        }
+    }
+
+    func readUsageIfStale(at date: Date = .now, returning: Bool = true) {
         let id = activeSpaceID
+        if id == "claude" { readClaudePlan(at: date); return }
+        if id == "codex" {
+            guard readsUsageOnShow, canRefreshUsage,
+                  MeterRefresh.codexDue(last: usageLastRead[id], at: date, returning: returning,
+                                        failed: usageReadsFailed.contains(id)) else { return }
+            refreshUsage(automatic: true)
+            return
+        }
         guard readsUsageOnShow, canRefreshUsage,
               usage(for: id, at: date).map({ $0.isStale(at: date) }) ?? true,
               usageLastRead[id].map({ date.timeIntervalSince($0) > 5 * 60 }) ?? true else { return }
@@ -896,7 +928,7 @@ final class PilotModel: ObservableObject {
     init(initialProjectPath: String? = nil, lookURL: URL? = nil, projectsURL: URL? = nil,
          terminalSettingsURL: URL? = nil,
          usageReader: @escaping UsageReader = { await PilotModel.readUsage(spaceID: $0, binary: $1) },
-         readsUsageOnShow: Bool = true, managedBudgetReader: @escaping @Sendable (AgentProfile) -> AgentBudget.Share? = { _ in nil }) {
+         readsUsageOnShow: Bool = true, readsClaudePlan: Bool = false, managedBudgetReader: @escaping @Sendable (AgentProfile) -> AgentBudget.Share? = { _ in nil }) {
         controller = TerminalController()
         self.lookURL = lookURL
         self.projectsURL = projectsURL
@@ -904,6 +936,7 @@ final class PilotModel: ObservableObject {
         self.usageReader = usageReader
         self.managedBudgetReader = managedBudgetReader
         self.readsUsageOnShow = readsUsageOnShow
+        self.readsClaudePlan = readsClaudePlan
         look = WorkspaceLook()
         if let lookURL, FileManager.default.fileExists(atPath: lookURL.path) {
             do {
@@ -1494,6 +1527,7 @@ final class PilotModel: ObservableObject {
             return
         }
         let sample = SystemMemory.read(now: now)
+        lastMemorySample = sample?.sampledAt
         if sample?.printed != systemMemory?.printed || (sample == nil) != (systemMemory == nil) {
             systemMemory = sample
         }
@@ -2330,6 +2364,23 @@ final class PilotModel: ObservableObject {
 
     @Published private(set) var channelDeliveryError: (UUID, String)?
 
+    func reviewSavedAgent(_ agent: AgentProfile, project: RegisteredProject, task: String) async throws {
+        guard workspaceSheet == .agents, !endingManagedChannels, let store = channelStore,
+              projects.entry(at: activeProjectPath) == project, agentRoster.profiles.contains(agent),
+              let binary = spaces.first(where: { $0.id == agent.platformID })?.resolution.binaryPath,
+              FileManager.default.isExecutableFile(atPath: binary) else { throw ChannelCommand.InputError.stale }
+        let session = try SavedAgentSession(agent: agent, project: project, task: task)
+        let roster = agentRoster, rules = globalRules
+        let (channel, ticket) = try await Task.detached {
+            try session.save(in: store, roster: roster, rules: rules)
+        }.value
+        channelRunRevision += 1
+        try await reviewManagedRun(ticket, channel: channel, project: project,
+                                   worktree: .readOnly(agentID: agent.id, in: channel),
+                                   requested: .ask, context: .init(previous: [], includeProject: true, savedSession: session),
+                                   expected: agent, binary: binary)
+    }
+
     func reviewManagedRun(_ ticket: ChannelStore.Ticket, channel: ChannelStore.Channel, project: RegisteredProject,
                           worktree: ChannelStore.Worktree, editFiles: [URL] = [],
                           requested: ChannelPolicy = .ask, context: ManagedChannelRun.Context? = nil,
@@ -2354,7 +2405,9 @@ final class PilotModel: ObservableObject {
             return plan
         }.value
         guard !endingManagedChannels, agentRoster.profiles.contains(agent),
-              continuation != nil || (workspaceSheet == .channels && inspectedProject == project) else {
+              continuation != nil || (context?.savedSession != nil
+                ? workspaceSheet == .agents && projects.entry(at: activeProjectPath) == project
+                : workspaceSheet == .channels && inspectedProject == project) else {
             throw ManagedChannelRun.RunError.reviewChanged
         }
         let title = switch plan.edit?.files.count {
@@ -2778,6 +2831,11 @@ final class PilotModel: ObservableObject {
 
     func observeSignIns(_ scan: [PlatformAccount]) {
         for account in scan {
+            if account.id == "claude" {
+                claudePlanChecked = .now
+                claudePlan = account.plan
+            }
+            if account.status == .signedOut { commandUsage[account.id] = nil; usageLastRead[account.id] = nil }
             if account.status == .signedOut { signedOutPlatforms.insert(account.id) }
             if account.status == .signedIn && signedOutPlatforms.remove(account.id) != nil {
                 InterfaceSounds.shared.play(.login)
@@ -3414,17 +3472,57 @@ final class PilotModel: ObservableObject {
         confirmClose(in: activeSpace, ids: Set(tab.layout.paneIDs), title: "Close terminal tab?")
     }
 
+    private var checkingClose = false
+
     private func confirmClose(in runtime: SpaceRuntime, ids: Set<UUID>, title: String) {
-        guard workspaceSheet == nil else { return }
+        guard workspaceSheet == nil, confirmation == nil, !checkingClose else { return }
         let panes = runtime.panes.filter { ids.contains($0.id) }
         let close = { [weak self, weak runtime] in
             guard let self, let runtime else { return }
             self.reviewSessionClose(runtime.panes.filter { ids.contains($0.id) }, in: runtime) { self.removePanes(ids, in: runtime) }
         }
-        let work = runningWork(in: panes, of: runtime)
+        let census = QuitProcessCensus()
+        let work = runningWork(in: panes, of: runtime, census: census)
+        let busy = census.busyShells(excluding: [])
+        let unsettled = busy.filter { $0.value.shellOnly }.keys
+        if !work.isEmpty, !unsettled.isEmpty,
+           panes.allSatisfy({ !$0.runsAgent && quitProcessTracker.pid(for: $0.id) == nil }) {
+            // A prompt mark can precede the end of shell initialization, and a
+            // fork can precede exec. Recheck without blocking keyboard events.
+            let selected = runtime.activePane?.id
+            checkingClose = true
+            Task {
+                defer { checkingClose = false }
+                var check = ShellCloseCheck(census.closeSample)
+                // Check for at most ten samples. A resolved foreground command
+                // can be named immediately. Timeout always retains the warning.
+                var warning = work
+                for _ in 0..<10 {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                    guard activeSpace === runtime, runtime.activePane?.id == selected,
+                          workspaceSheet == nil, confirmation == nil,
+                          ids.isSubset(of: Set(runtime.panes.map(\.id))) else { return }
+                    let latest = QuitProcessCensus()
+                    let refreshed = runningWork(in: panes, of: runtime, census: latest)
+                    if !refreshed.isEmpty { warning = refreshed }
+                    let idle = refreshed.isEmpty && panes.allSatisfy { $0.atPrompt }
+                    if check.settled(latest.closeSample, targetIdle: idle) { close(); return }
+                    let jobs = latest.busyShells(excluding: [])
+                    if !refreshed.isEmpty && unsettled.contains(where: { jobs[$0]?.shellOnly == false }) {
+                        break
+                    }
+                }
+                askToClose(title, work: warning, close: close)
+            }
+            return
+        }
         // The summary question can also keep the session, so it is the only one an agent needs.
         let asked = sessionSummaryMode == .ask ? Set(summaryOffers(panes, in: runtime).map(\.pane)) : []
         guard work.contains(where: { !asked.contains($0.pane) }) else { return close() }
+        askToClose(title, work: work, close: close)
+    }
+
+    private func askToClose(_ title: String, work: [(pane: UUID, name: String)], close: @escaping () -> Void) {
         let names = ListFormatter.localizedString(byJoining: work.map(\.name))
         ask(WorkspaceConfirmation(title: title, message: InterfaceLanguage.format("Closing will end %@.", names), confirmTitle: "Close",
                                   confirm: close))
@@ -3432,8 +3530,8 @@ final class PilotModel: ObservableObject {
 
     /// What closing these panes would end, by name. This is the rule quitting uses: a program that has ended does not
     /// count, and neither does a Shell with nothing running under it.
-    func runningWork(in panes: [TerminalPane], of runtime: SpaceRuntime) -> [(pane: UUID, name: String)] {
-        let census = QuitProcessCensus()
+    func runningWork(in panes: [TerminalPane], of runtime: SpaceRuntime,
+                     census: QuitProcessCensus = QuitProcessCensus()) -> [(pane: UUID, name: String)] {
         let open = (spaces.flatMap(\.panes) + [quickPane].compactMap { $0 }).filter { $0.state.surface != nil }
         let busy = census.busyShells(excluding: Set(open.compactMap { quitProcessTracker.pid(for: $0.id) }))
         let notAtPrompt = open.filter { !$0.runsAgent && quitProcessTracker.pid(for: $0.id) == nil && !$0.atPrompt }
@@ -3801,6 +3899,7 @@ final class PilotModel: ObservableObject {
             channelDrafts[id] = nil
             attentionRelays.removeValue(forKey: id)?.remove()
             conversations[id] = nil
+            if paneResumeChoices[id] != nil { paneResumeChoices[id] = nil }
             if let session = skillSessions.removeValue(forKey: id) { try? skillActivity?.closeSession(session) }
             attentionWatches[id] = nil
             runtime.endTurn(in: id)
@@ -3873,7 +3972,7 @@ final class PilotModel: ObservableObject {
         if showSpaceOverview { closeSpaceOverview() }
         closeFind(restoreFocus: false)
         defocusTerminal()
-        projectPreview = ProjectPreview(project: project)
+        projectPreview = ProjectPreview(project: project, history: previewHistory)
     }
 
     func closeProjectPreview(restoreFocus: Bool = true) {
@@ -4466,11 +4565,27 @@ final class PilotModel: ObservableObject {
         (quickRuntime.terminalState?.attachedPlatformView as? ForeloopTerminalView)?.acceptsDrops = confirmation?.quick != true
     }
 
+    private var lastRelayCheck: Date?
+    private var metersWereVisible = false
+
+    func refreshVisibleMeters(returning: Bool = false) {
+        let visible = NSApp?.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false
+        defer { metersWereVisible = visible }
+        guard visible else { return }
+        refreshSystemMemory()
+        if activeSpaceID == "codex" || activeSpaceID == "claude" {
+            readUsageIfStale(returning: returning || !metersWereVisible)
+        }
+    }
+
     private func startMemoryMonitor() {
-        memoryTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            guard self != nil else { timer.invalidate(); return }
             Task { @MainActor in
-                self?.refreshMemoryUsage()
-                self?.refreshSystemMemory()
+                self?.refreshVisibleMeters()
+                let now = Date.now
+                if let last = self?.lastRelayCheck, (0..<1.8).contains(now.timeIntervalSince(last)) { return }
+                self?.lastRelayCheck = now
                 self?.refreshClaudeContext()
                 self?.refreshAntigravityMeters()
                 self?.refreshClaudeTurns()
@@ -4479,8 +4594,12 @@ final class PilotModel: ObservableObject {
                 self?.refreshAgentCheckpoint()
             }
         }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        memoryTimer = timer
     }
 
+    // Only diagnostics and probes use the app footprint. They request a fresh sample on demand.
     func refreshMemoryUsage() {
         if let megabytes = SystemMemory.footprintMegabytes() { memoryMegabytes = megabytes }
     }

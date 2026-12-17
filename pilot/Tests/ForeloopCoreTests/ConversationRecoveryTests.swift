@@ -183,3 +183,23 @@ func grokConversationsAreLeftOutWhenItsWindowsShareAService(_ config: String, _ 
     #expect(GrokAttentionHook.sharesService(beside: hooks, environment: [:]) == shares)
     #expect(GrokAttentionHook.sharesService(beside: hooks, environment: ["GROK_SHARED_DAEMON": "1"]))
 }
+
+@Test func paneChoiceSurvivesRecoveryWithoutGuessingAnotherConversation() throws {
+    let id = try #require(ConversationID(UUID().uuidString))
+    func session(_ mode: QuitRecovery.ResumeChoice, _ conversation: ConversationID? = nil) throws -> QuitRecovery.Session {
+        let entry = QuitRecovery.Session(id: UUID(), spaceID: "claude", name: "Review", directory: "/tmp",
+                                         conversation: conversation, resumeChoice: mode)
+        return try JSONDecoder().decode(QuitRecovery.Session.self, from: JSONEncoder().encode(entry))
+    }
+    #expect(try session(.automatic).returns == .latest)
+    #expect(try session(.exact).returns == .fresh)
+    #expect(try session(.exact, id).returns == .conversation(id))
+    let fresh = try session(.fresh, id)
+    #expect(fresh.conversation == nil && fresh.continuationArguments.isEmpty)
+    let pair = try QuitRecovery(sessions: [session(.fresh, id), session(.exact, id)])
+    #expect(pair.sessions.map(\.returns) == [.fresh, .conversation(id)])
+    let data = try JSONEncoder().encode(session(.automatic, id))
+    let unknown = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "automatic", with: "future")
+    let decoded = try JSONDecoder().decode(QuitRecovery.Session.self, from: Data(unknown.utf8))
+    #expect(decoded.returns == .fresh && decoded.conversation == nil)
+}

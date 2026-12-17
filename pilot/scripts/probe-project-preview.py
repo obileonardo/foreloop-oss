@@ -2,12 +2,21 @@
 alongside --probe-project-continuity. Stop the server with Control-C.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
+import time
+from threading import Event
+
+first_load = Event()
 
 
 class FieldNotes(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/" and "--delayed" in sys.argv and not first_load.is_set():
+            first_load.set()
+            time.sleep(3.5)
         page = "Notebook" if self.path.startswith("/details.html") else "Observations"
         body = ("""<!doctype html><html lang="en"><meta charset="utf-8"><title>Field Notes</title>
+<script>window.initialViewport = [innerWidth, innerHeight];</script>
 <style>
 [hidden]{display:none}
 body{font:14px system-ui;margin:0;background:#fafafa;color:#202020}

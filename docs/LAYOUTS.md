@@ -150,5 +150,5 @@ Agents in Foreloop wear custom, layout-aware portraits rendered across **20 styl
 ## 5. Retro Audio Cues, Localization, and Accessibility
 
 - **Four layout soundscapes (99 cues per layout):** Each layout synthesizes its own material-specific audio cues covering launch, CLI sign-in detection, prompt submission, questions, approvals, warnings, completion, accept/decline, and Space/tab/split navigation. Click the **speaker icon** in any layout's title bar to mute or unmute immediately.
-- **Four languages (`en`, `es`, `fr`, `zh-Hans`):** Follows macOS **Language & Region** automatically across **1,487** verified localized keys (`pilot/scripts/check-localizations.py`).
+- **Four languages (`en`, `es`, `fr`, `zh-Hans`):** Follows macOS **Language & Region** automatically across **1,533** verified localized keys (`pilot/scripts/check-localizations.py`).
 - **Accessibility:** Respects macOS **Reduce Motion**, **Increase Contrast**, and **Reduce Transparency** across animations, CRT glow, Space bin lids, and color tokens. Move focus cleanly out of the terminal anytime with `⌃Tab` / `⌃⇧Tab`.

@@ -225,6 +225,90 @@ public struct ChannelStore: Sendable {
         }
     }
 
+    /// A local review reminder. It has no command, credentials or dispatch path.
+    public struct Review: Sendable, Equatable {
+        public enum Trigger: Hashable, Sendable {
+            case hour, retry, after(UUID)
+        }
+        public let trigger: Trigger
+        public let created: Date
+
+        /// A task cannot depend on itself or on a reminder that already depends on it.
+        public static func blockedSources(for ticket: UUID, reviews: [UUID: Review]) -> Set<UUID> {
+            var children: [UUID: [UUID]] = [:]
+            for (id, review) in reviews {
+                if case .after(let parent) = review.trigger { children[parent, default: []].append(id) }
+            }
+            var pending = [ticket]
+            var blocked: Set<UUID> = []
+            while let current = pending.popLast() {
+                if blocked.insert(current).inserted { pending += children[current] ?? [] }
+            }
+            return blocked
+        }
+
+        public func isDue(at now: Date, ticket: UUID, states: [UUID: Run.State]) -> Bool {
+            switch trigger {
+            case .hour: now >= created.addingTimeInterval(3600)
+            case .retry: states[ticket] == .failed
+            case .after(let source): states[source] == .completed
+            }
+        }
+    }
+
+    public func queueReview(_ trigger: Review.Trigger?, for ticket: Ticket, in channel: Channel, now: Date = Date()) throws {
+        try withDatabase { db in
+            let key: [Database.Value] = [.text(ticket.id.uuidString), .text(channel.id.uuidString)]
+            guard let trigger else {
+                try db.execute("DELETE FROM channel_reviews WHERE ticket = ? AND channel = ?", key)
+                return
+            }
+            // Serialize the dependency check with replacement, even across store instances.
+            try db.transaction {
+                let source: UUID
+                let kind: String
+                switch trigger {
+                case .hour: kind = "hour"; source = ticket.id
+                case .retry: kind = "retry"; source = ticket.id
+                case .after(let id):
+                    let reviews = try queuedReviews(in: channel, db: db)
+                    guard !Review.blockedSources(for: ticket.id, reviews: reviews).contains(id)
+                    else { throw StoreError.unavailable }
+                    kind = "after"; source = id
+                }
+                try db.execute("""
+                    INSERT OR REPLACE INTO channel_reviews (ticket, channel, kind, source, created)
+                    SELECT t.id, t.channel, ?, s.id, ? FROM channel_tickets t
+                    JOIN channel_tickets s ON s.channel = t.channel
+                    WHERE t.id = ? AND t.channel = ? AND s.id = ?
+                    """, [.text(kind), .number(now.timeIntervalSince1970)] + key + [.text(source.uuidString)])
+                guard sqlite3_changes(db.handle) == 1 else { throw StoreError.unavailable }
+            }
+        }
+    }
+
+    public func queuedReviews(in channel: Channel) throws -> [UUID: Review] {
+        try withDatabase { db in try queuedReviews(in: channel, db: db) }
+    }
+
+    private func queuedReviews(in channel: Channel, db: Database) throws -> [UUID: Review] {
+        let pairs: [(UUID, Review)] = try db.rows("""
+            SELECT ticket, kind, source, created FROM channel_reviews WHERE channel = ?
+            """, [.text(channel.id.uuidString)]) { row in
+            guard let id = db.string(row, at: 0).flatMap(UUID.init(uuidString:)),
+                  let source = db.string(row, at: 2).flatMap(UUID.init(uuidString:)) else { throw StoreError.unavailable }
+            let trigger: Review.Trigger
+            switch db.string(row, at: 1) {
+            case "hour": trigger = .hour
+            case "retry": trigger = .retry
+            case "after": trigger = .after(source)
+            default: throw StoreError.unavailable
+            }
+            return (id, Review(trigger: trigger, created: Date(timeIntervalSince1970: sqlite3_column_double(row, 3))))
+        }
+        return Dictionary(uniqueKeysWithValues: pairs)
+    }
+
     public func tickets(in channel: Channel) throws -> [Ticket] {
         try withDatabase { db in
             try db.rows("SELECT id, agent, body, state, created FROM channel_tickets WHERE channel = ? ORDER BY created DESC, rowid",
@@ -683,6 +767,14 @@ public struct ChannelStore: Sendable {
             CREATE TABLE IF NOT EXISTS channel_tickets (
                 id TEXT PRIMARY KEY, channel TEXT NOT NULL REFERENCES channels(id), agent TEXT,
                 body TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL
+            )
+            """)
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS channel_reviews (
+                ticket TEXT PRIMARY KEY REFERENCES channel_tickets(id) ON DELETE CASCADE,
+                channel TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL, source TEXT NOT NULL REFERENCES channel_tickets(id) ON DELETE CASCADE,
+                created REAL NOT NULL
             )
             """)
         try db.execute("""

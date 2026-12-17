@@ -127,10 +127,12 @@ struct WorkspacePage<Views: View, Actions: View, Side: View, Content: View, Foot
             }
             .frame(height: Height.header)
             .gridBand()
+            .background { RailSurface(style: style) }
             PageRule(.top)
             HStack(spacing: 0) {
                 if sided, listed {
                     side.frame(width: style.grid.sideList).frame(maxHeight: .infinity, alignment: .top).gridBand()
+                        .background { RailSurface(style: style, side: true) }
                     WorkspaceRule(.frame, vertical: true)
                 }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity).background(style.pageGround)
@@ -142,6 +144,7 @@ struct WorkspacePage<Views: View, Actions: View, Side: View, Content: View, Foot
                     .padding(.horizontal, style.gaps.group)
                     .frame(height: Height.header)
                     .gridBand()
+                    .background { RailSurface(style: style) }
             }
         }
         .foregroundStyle(style.ink).background(style.pageRail)

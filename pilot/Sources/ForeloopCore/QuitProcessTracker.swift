@@ -131,6 +131,8 @@ package struct QuitProcessCensus {
         package let command: String
         /// False when the Shell is at its prompt and the program runs behind it.
         package let inFront: Bool
+        /// A fork before exec can still have its parent's shell name.
+        package let shellOnly: Bool
     }
 
     /// What each busy pane is running, by terminal device.
@@ -185,7 +187,8 @@ package struct QuitProcessCensus {
             let front = commands.filter { $1.group == $1.front }
             let command = (front.isEmpty ? commands : front).map(\.key).min()
             busy[terminal] = BusyShell(command: command.flatMap { Self.commandLine(of: $0) ?? found[$0]?.name } ?? members[0].value.name,
-                                       inFront: !front.isEmpty)
+                                       inFront: !front.isEmpty,
+                                       shellOnly: members.allSatisfy { $0.value.isKnownShell })
         }
         (self.busy, idleShells, processes) = (busy, idle, found)
     }
@@ -210,6 +213,28 @@ package struct QuitProcessCensus {
     package func busyShells(excluding agentPIDs: Set<pid_t>) -> [dev_t: BusyShell] {
         let agents = Set(agentPIDs.compactMap { processes[$0]?.terminal })
         return busy.filter { !agents.contains($0.key) }
+    }
+
+    /// Snapshot only the terminal owners needed for a pending close. Keep
+    /// the shell's identity across startup forks and track foreground work
+    /// separately so a neighbouring pane cannot veto an idle observation.
+    package var closeSample: ShellCloseCheck.Sample {
+        var sample = ShellCloseCheck.Sample()
+        for (pid, member) in processes where member.pane == member.terminal {
+            let device = member.terminal
+            if member.isKnownShell && member.group == pid {
+                if idleShells[device] != nil { sample.idle[device] = pid }
+                if busy[device]?.shellOnly == true && member.group == member.front {
+                    sample.starting[device] = pid
+                }
+            }
+            if let job = busy[device], job.inFront, !job.shellOnly,
+               member.front == pid, !member.isKnownShell {
+                sample.foreground[device] = pid
+            }
+        }
+        sample.busy = Set(busy.keys)
+        return sample
     }
 
     /// Idle Shells the engine cannot tell are at their prompt, such as macOS's own bash.
@@ -237,5 +262,32 @@ package struct QuitProcessCensus {
         let line = SafetyGuards.redactSecrets(in: words.joined(separator: " "))
             .components(separatedBy: .controlCharacters).joined(separator: " ")
         return line.count > 48 ? line.prefix(47).trimmingCharacters(in: .whitespaces) + "…" : line
+    }
+}
+
+package struct ShellCloseCheck {
+    package struct Sample {
+        var starting: [dev_t: pid_t] = [:]
+        var idle: [dev_t: pid_t] = [:]
+        var foreground: [dev_t: pid_t] = [:]
+        var busy: Set<dev_t> = []
+    }
+
+    private let initial: Sample
+    private var lastWasIdle = false
+
+    package init(_ initial: Sample) { self.initial = initial }
+
+    /// The original shells must return to their own prompts. Unrelated
+    /// foreground groups must still be running on the same devices. Unknown
+    /// work, background jobs and missing or reused devices never clear a warning.
+    package mutating func settled(_ current: Sample, targetIdle: Bool) -> Bool {
+        let idle = targetIdle && !initial.starting.isEmpty
+            && initial.busy == Set(initial.starting.keys).union(initial.foreground.keys)
+            && current.busy == Set(initial.foreground.keys)
+            && current.foreground == initial.foreground
+            && initial.starting.allSatisfy { current.idle[$0.key] == $0.value }
+        defer { lastWasIdle = idle }
+        return idle && lastWasIdle
     }
 }

@@ -20,6 +20,7 @@ struct PlatformAccount: Identifiable, Sendable {
     let binary: String?
     let status: Status
     let version: String?
+    var plan: MeterPlan? = nil
     var id: String { definition.id }
 
     var loginArguments: [String]? {
@@ -33,16 +34,19 @@ struct PlatformAccount: Identifiable, Sendable {
     static func read(definition: SpaceDefinition, binary: String?) -> Self {
         guard let binary else { return Self(definition: definition, binary: nil, status: .missing, version: nil) }
         let status: Status
+        var plan: MeterPlan?
         switch definition.id {
         case "shell": status = .installed
         case "codex":
             status = codexStatus(CLIQuery.run(binary, arguments: ["login", "status"], includeStderr: true))
         case "claude":
-            status = claudeStatus(CLIQuery.run(binary, arguments: ["auth", "status"]))
+            let result = CLIQuery.run(binary, arguments: ["auth", "status"])
+            status = claudeStatus(result)
+            if status == .signedIn, let result { plan = MeterPlan.claude(status: result.bytes) }
         default: status = .checkInCLI
         }
         let raw = CLIQuery.run(binary, arguments: ["--version"], includeStderr: true)
-        return Self(definition: definition, binary: binary, status: status, version: version(raw))
+        return Self(definition: definition, binary: binary, status: status, version: version(raw), plan: plan)
     }
 
     private static func codexStatus(_ result: CLIQuery.Result?) -> Status {

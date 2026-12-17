@@ -69,7 +69,7 @@ extension UsageSample {
     public func sortedByLength() -> UsageSample {
         let ordered = windows
         return UsageSample(quotaPercent: ordered[0].quotaPercent, windowMinutes: ordered[0].windowMinutes,
-                           reset: ordered[0].reset, sampledAt: sampledAt, secondary: ordered.dropFirst().first)
+                           reset: ordered[0].reset, sampledAt: sampledAt, secondary: ordered.dropFirst().first, plan: plan)
     }
 
     static func sortedByLength(_ windows: [Window], sampledAt: Date) -> [Window] {

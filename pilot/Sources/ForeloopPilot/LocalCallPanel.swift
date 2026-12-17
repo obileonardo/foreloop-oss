@@ -10,6 +10,8 @@ struct LocalCallPanel: View {
     @State private var name = ""
     @State private var code = ""
     @State private var copied = false
+    @State private var pairing: PairingPreview?
+    @State private var pairingError = false
     private var style: WorkspaceStyle { model.workspaceStyle }
     static let microphoneSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
     private var shown: String? { call.preview ?? call.screen }
@@ -27,7 +29,8 @@ struct LocalCallPanel: View {
                     }
                 }
                 switch call.phase {
-                case .idle: entry
+                case .idle:
+                    if let pairing { pairingPanel(pairing) } else { entry }
                 case .starting, .joining, .awaitingHost, .inviting, .admission: lobby
                 case .connected: conversation
                 }
@@ -84,6 +87,13 @@ struct LocalCallPanel: View {
             WorkspaceField("", text: $name, name: "Display name (optional)").onSubmit(begin)
                 .onChange(of: name) { _, value in name = String(value.prefix(Self.longest)) }
         }
+        if !guest && !BuildVariant.isDaily {
+            WorkspaceButton("Preview pairing", role: .quiet) {
+                pairing = try? PairingPreview()
+                pairingError = pairing == nil
+            }
+            if pairingError { say("Pairing cancelled") }
+        }
         if guest {
             let wrong = !code.isEmpty && CallInvite(code: code) == nil
             field("Session ID", note: wrong ? "Invalid invite" : nil, alert: true) {
@@ -93,9 +103,35 @@ struct LocalCallPanel: View {
         }
     }
 
+    private func pairingPanel(_ preview: PairingPreview) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            VStack(alignment: .leading, spacing: Gap.inside) {
+                say("Local simulation only. No connection, microphone or terminal access.")
+                switch preview.status(at: clock.date) {
+                case .comparing, .guestConfirmed:
+                    say("Compare both codes within two minutes.")
+                    Text(InterfaceLanguage.format("Host · %@", preview.hostCode)).font(style.monoFont(.text))
+                    Text(InterfaceLanguage.format("Guest · %@", preview.guestCode)).font(style.monoFont(.text))
+                    if preview.phase == .comparing {
+                        WorkspaceButton("Confirm as guest") { pairing?.confirmGuest(preview.guestCode) }
+                    } else {
+                        WorkspaceButton("Confirm as host") { pairing?.confirmHost() }
+                    }
+                case .paired: say("Paired in simulation")
+                case .expired:
+                    say("Pairing expired").onAppear {
+                        if pairing?.expires == preview.expires { pairing?.expireIfNeeded(now: clock.date) }
+                    }
+                case .revoked: say("Pairing cancelled")
+                }
+            }
+        }
+    }
+
     private static let longest = 28
 
     private func begin() {
+        guard pairing == nil else { return }
         if guest {
             guard let invite = CallInvite(code: code) else { return }
             call.start(name, joining: invite)
@@ -198,12 +234,20 @@ struct LocalCallPanel: View {
     @ViewBuilder private var foot: some View {
         switch call.phase {
         case .idle:
-            if !guest {
-                WorkspaceButton("Join Local Call", role: .quiet) { model.calls.show(model, guest: true) }
+            if pairing != nil {
+                Spacer(minLength: 0)
+                WorkspaceButton("End preview") {
+                    pairing?.revoke()
+                    pairing = nil
+                }
+            } else {
+                if !guest {
+                    WorkspaceButton("Join Local Call", role: .quiet) { model.calls.show(model, guest: true) }
+                }
+                Spacer(minLength: 0)
+                WorkspaceButton(guest ? "Request to Join" : "Start Local Call", role: .primary, action: begin)
+                    .disabled(guest && CallInvite(code: code) == nil)
             }
-            Spacer(minLength: 0)
-            WorkspaceButton(guest ? "Request to Join" : "Start Local Call", role: .primary, action: begin)
-                .disabled(guest && CallInvite(code: code) == nil)
         case .admission:
             Spacer(minLength: 0)
             WorkspaceButton("Decline") { call.end(); InterfaceSounds.shared.play(.cancel) }

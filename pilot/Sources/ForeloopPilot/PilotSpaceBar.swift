@@ -54,6 +54,7 @@ private struct PilotSpaceList: View {
 
 /// A Space tab as drawn, in any of its states: idle, hovered, active, focused, or with its CLI missing.
 struct PilotSpaceTabFace: View {
+    var surface = SurfaceLight()
     let spaceID: String
     let name: String
     let selected: Bool
@@ -121,7 +122,11 @@ struct PilotSpaceTabFace: View {
                     .opacity(light)
                     .clipShape(PilotHousing())
             }
-            if hovered || focused {
+            if surface.applies(to: style) {
+                PilotHousing().fill(surface.face(style, raised: hovered || focused))
+                PilotHousing().stroke(surface.edge(style, active: selected || hovered), lineWidth: LineWeight.rule)
+                if focused { PilotHousing().stroke(style.focus, lineWidth: LineWeight.frame) }
+            } else if hovered || focused {
                 PilotHousing().fill(style.signal.opacity(Light.soft))
             }
         }
@@ -248,7 +253,7 @@ private struct PilotFooter: View {
             PilotSessionClock(space: model.activeSpace, style: style)
             Spacer(minLength: Gap.inside)
             TimelineView(.periodic(from: .now, by: 30)) { timeline in
-                Text(verbatim: note(at: timeline.date))
+                Text(verbatim: (model.activePlan.map { $0.rawValue + " · " } ?? "") + note(at: timeline.date))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }

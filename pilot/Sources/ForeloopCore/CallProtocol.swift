@@ -99,3 +99,56 @@ public enum CallMessage: Codable, Sendable, Equatable {
         (8_000...192_000).contains(rate) && (2...32_768).contains(pcm.count) && pcm.count.isMultiple(of: 2)
     }
 }
+
+/// Two participants on one screen. No listener, media, terminal, or persistent identity.
+public struct PairingPreview: Sendable {
+    public enum Phase: Sendable { case comparing, guestConfirmed, paired, expired, revoked }
+    public private(set) var phase = Phase.comparing
+    private let started: Date
+    private let deadline: ContinuousClock.Instant
+    public let expires: Date
+    public let hostCode: String
+    public let guestCode: String
+
+    public init(now: Date = Date()) throws {
+        started = now
+        deadline = .now.advanced(by: .seconds(120))
+        expires = now.addingTimeInterval(120)
+        let host = Curve25519.KeyAgreement.PrivateKey()
+        let guest = Curve25519.KeyAgreement.PrivateKey()
+        func display(_ secret: SharedSecret) -> String {
+            let key = secret.hkdfDerivedSymmetricKey(using: SHA256.self,
+                salt: Data("Foreloop pairing preview".utf8),
+                sharedInfo: host.publicKey.rawRepresentation + guest.publicKey.rawRepresentation, outputByteCount: 3)
+            return key.withUnsafeBytes { bytes in bytes.map { String(format: "%02X", $0) }.joined(separator: " ") }
+        }
+        hostCode = try display(host.sharedSecretFromKeyAgreement(with: guest.publicKey))
+        guestCode = try display(guest.sharedSecretFromKeyAgreement(with: host.publicKey))
+    }
+
+    public func status(at date: Date) -> Phase {
+        switch phase {
+        case .comparing, .guestConfirmed:
+            date < started || date >= expires || ContinuousClock.now >= deadline ? .expired : phase
+        default: phase
+        }
+    }
+
+    public mutating func expireIfNeeded(now: Date = Date()) {
+        if status(at: now) == .expired { phase = .expired }
+    }
+
+    public mutating func confirmGuest(_ code: String, now: Date = Date()) {
+        expireIfNeeded(now: now)
+        guard phase == .comparing else { return }
+        phase = code == hostCode ? .guestConfirmed : .revoked
+    }
+
+    public mutating func confirmHost(now: Date = Date()) {
+        expireIfNeeded(now: now)
+        guard phase == .guestConfirmed else { return }
+        phase = hostCode == guestCode ? .paired : .revoked
+    }
+
+    public mutating func revoke() { phase = .revoked }
+}

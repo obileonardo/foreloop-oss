@@ -55,6 +55,9 @@ struct SkillLibraryView: View {
                 WorkspaceButton("Show Source") { NSWorkspace.shared.activateFileViewerSelecting([selected.source]) }
             }
         }
+        .onChange(of: query) { _, _ in
+            if !filtered.contains(where: { $0.id == selection }) { selection = filtered.first?.id }
+        }
         .task { await load() }
         .task(id: selection) { await loadSelection() }
         .task(id: selection) { await readActivity() }
@@ -149,6 +152,7 @@ struct SkillLibraryView: View {
                 .accessibilityValue(Text(verbatim: headline))
                 .accessibilityIdentifier("skill-activity")
             if let last { SheetNote(last) }
+            SheetNote("Other providers · Not tracked")
         }
         .workspaceHelp("New Claude sessions report activity by skill name. Other providers · Not tracked")
     }
@@ -158,13 +162,18 @@ struct SkillLibraryView: View {
         loading = true
         error = nil
         defer { loading = false }
-        let roots = SkillLibrary.localRoots(home: model.skillHome, projects: model.projects.entries)
+        // A fixture home must not rediscover the user's skills via a registered home project.
+        let home = model.skillHome
+        let projects = home == URL.homeDirectory ? model.projects.entries : model.projects.entries.filter {
+            $0.path.hasPrefix(home.resolvingSymlinksInPath().path + "/")
+        }
+        let roots = SkillLibrary.localRoots(home: home, projects: projects)
         let scan = Task.detached(priority: .userInitiated) { try SkillLibrary.scan(roots) }
         do {
             let result = try await withTaskCancellationHandler { try await scan.value } onCancel: { scan.cancel() }
             if !Task.isCancelled {
                 skills = result
-                if !result.contains(where: { $0.id == selection }) { selection = result.first?.id }
+                if !filtered.contains(where: { $0.id == selection }) { selection = filtered.first?.id }
                 else { await loadSelection() }
             }
         } catch is CancellationError {

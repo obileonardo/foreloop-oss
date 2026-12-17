@@ -334,6 +334,7 @@ struct WorkstationTelemetry: View {
     private var reading: Double? { memory?.usedPercent ?? quota?.headline.quotaPercent ?? context?.usedPercent }
     private var readingName: String {
         if memory != nil { return InterfaceLanguage.text("Memory") }
+        if let plan = model.activePlan { return plan.rawValue }
         if quota != nil { return InterfaceLanguage.text("Plan usage") }
         return InterfaceLanguage.text("Context")
     }
@@ -429,9 +430,12 @@ struct WorkstationTelemetry: View {
                     if let memory {
                         detail(InterfaceLanguage.text("In use"), memory.localizedAmount)
                         detail(InterfaceLanguage.text("Pressure"), memory.pressure.map { InterfaceLanguage.text($0.name) })
-                        detail(InterfaceLanguage.text("Source"), InterfaceLanguage.text("This Mac · 2 s"))
+                        detail(InterfaceLanguage.text("Source"), InterfaceLanguage.text("This Mac · 1 s"))
                         if model.showInlineMeters {
-                            detail(InterfaceLanguage.text("Sampled"), memory.sampledAt.formatted(date: .omitted, time: .standard))
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                detail(InterfaceLanguage.text("Sampled"),
+                                       (model.lastMemorySample ?? memory.sampledAt).formatted(date: .omitted, time: .standard))
+                            }
                         }
                     } else {
                         if quota == nil { detail(InterfaceLanguage.text("Plan usage"), nil) }
@@ -631,6 +635,7 @@ private struct WorkstationLCD: View {
 
 /// The Expanse reference lights the upper and leading bevels against a recessed channel.
 private struct DeckKeyFace: View {
+    var surface = SurfaceLight()
     let style: WorkspaceStyle
     let selected: Bool
     let hovered: Bool
@@ -674,7 +679,11 @@ private struct DeckKeyFace: View {
             facet(upperEdge, recessed ? low : high)
             facet(lowerEdge, recessed ? high : low)
 
-            if !selected {
+            if surface.applies(to: style) {
+                let top = light.opacity(selected || hovered ? Light.soft : Light.faint)
+                context.fill(Path(inner), with: .linearGradient(Gradient(colors: [top, .clear, shade.opacity(Light.soft)]),
+                             startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            } else if !selected {
                 let tint = style.isDark ? light : style.bracket
                 context.fill(Path(inner), with: .color(tint.opacity(hovered ? Light.soft : Light.faint)))
             }

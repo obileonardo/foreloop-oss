@@ -1,3 +1,4 @@
+import ForeloopCore
 import SwiftUI
 
 /// One straight cut carries through the window, message, menu and action keys.
@@ -88,6 +89,7 @@ struct PilotMenuKey: ViewModifier {
 }
 
 struct PilotRegisterCard: ViewModifier {
+    var surface = SurfaceLight()
     let style: WorkspaceStyle
     var selected = false
     @State private var hovered = false
@@ -96,12 +98,23 @@ struct PilotRegisterCard: ViewModifier {
         if style.chrome == .pilotHUD {
             let plate = PilotPlate(cut: 11, shoulder: true)
             content
-                .background(LinearGradient(colors: [style.signal.opacity(selected ? 0.21 : hovered ? 0.13 : 0.075),
-                                                     style.terminal], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .background {
+                    if surface.applies(to: style) {
+                        surface.face(style, raised: selected || hovered).background(style.plate)
+                    } else {
+                        LinearGradient(colors: [style.signal.opacity(selected ? 0.21 : hovered ? 0.13 : 0.075),
+                                                style.terminal], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                }
                 .clipShape(plate)
                 .overlay {
-                    plate.stroke(style.signal.opacity(selected || hovered ? 0.94 : 0.5), lineWidth: 1)
-                        .allowsHitTesting(false)
+                    if surface.applies(to: style) {
+                        plate.stroke(surface.edge(style, active: selected || hovered), lineWidth: LineWeight.rule)
+                            .allowsHitTesting(false)
+                    } else {
+                        plate.stroke(style.signal.opacity(selected || hovered ? 0.94 : 0.5), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
                     if selected || hovered { PilotLiveEdge(style: style) }
                 }
                 .onHover { hovered = $0 }

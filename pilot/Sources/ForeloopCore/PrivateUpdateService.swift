@@ -1,6 +1,30 @@
 import Darwin
 import Foundation
 
+/// Private GitHub ZIPs can take several minutes on a slow connection.
+/// Progress extends only the idle deadline, never the overall limit.
+struct PrivateAssetProgress {
+    private let end: TimeInterval
+    private let limit: UInt64
+    private var lastProgress: TimeInterval
+    private var received: UInt64 = 0
+
+    init(start: TimeInterval, limit: UInt64) {
+        self.limit = limit
+        lastProgress = start
+        end = start + 30 * 60
+    }
+
+    mutating func accepts(_ bytes: UInt64, at now: TimeInterval) -> Bool {
+        guard now < end, now - lastProgress < 180, bytes >= received, bytes <= limit else { return false }
+        if bytes > received {
+            received = bytes
+            lastProgress = now
+        }
+        return true
+    }
+}
+
 /// Run on a utility task. Never invoke a shell or inherit project credentials or search paths.
 public struct PrivateUpdateService: Sendable {
     public let channel: PrivateUpdate.Channel
@@ -100,7 +124,7 @@ public struct PrivateUpdateService: Sendable {
         let headers = download ? ["-H", "Accept: application/octet-stream"] : []
         do {
             try run(gh, ["api", "--hostname", "github.com"] + headers + [releases + endpoint],
-                    in: folder, output: output, maxSize: limit, timeout: download ? 180 : 20)
+                    in: folder, output: output, maxSize: limit, timeout: 20, privateAsset: download)
         } catch {
             do {
                 try run(gh, ["auth", "status", "--hostname", "github.com", "--active"],
@@ -112,7 +136,8 @@ public struct PrivateUpdateService: Sendable {
     }
 
     private func run(_ tool: String, _ arguments: [String], in folder: URL, output: URL? = nil,
-                     diagnostic: Bool = false, maxSize: Int = 1_000_000, timeout: TimeInterval = 30) throws {
+                     diagnostic: Bool = false, maxSize: Int = 1_000_000, timeout: TimeInterval = 30,
+                     privateAsset: Bool = false) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
@@ -131,9 +156,14 @@ public struct PrivateUpdateService: Sendable {
         process.standardOutput = diagnostic ? FileHandle.nullDevice : (handle ?? FileHandle.nullDevice)
         process.standardError = diagnostic ? (handle ?? FileHandle.nullDevice) : FileHandle.nullDevice
         try process.run()
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let start = ProcessInfo.processInfo.systemUptime
+        var progress = PrivateAssetProgress(start: start, limit: UInt64(maxSize))
         while process.isRunning {
-            if ProcessInfo.processInfo.systemUptime >= deadline || (try? handle?.offset()) ?? 0 > UInt64(maxSize) {
+            let now = ProcessInfo.processInfo.systemUptime
+            let bytes = (try? handle?.offset()) ?? 0
+            let allowed = privateAsset ? progress.accepts(bytes, at: now)
+                : now < start + timeout && bytes <= UInt64(maxSize)
+            if !allowed {
                 process.terminate()
                 throw UpdateFailure.unavailable
             }
@@ -197,13 +227,26 @@ public struct PrivateUpdateService: Sendable {
 
     // Also exercised against a disposable copy of a prior signed release in integration tests.
     func installBesideApp(_ update: PrivateUpdate) throws {
+        try installBesideApp(update) { temporary in
+            try fetch("/assets/\(update.assetID)", in: temporary, limit: update.size, download: true)
+        }
+    }
+
+    func matchesDistribution(_ metadata: [String: Any]) -> Bool {
+        guard let target = metadata["ForeloopUpdateRepository"] as? String,
+              let feed = metadata["ForeloopUpdateChannel"] as? String else { return false }
+        return feed == channel.rawValue && PrivateUpdate.validRepository(target) == target
+            && target.lowercased() == repository.lowercased()
+    }
+
+    func installBesideApp(_ update: PrivateUpdate, download: (URL) throws -> URL) throws {
         let original = try inode(app)
         try requireRunningCopy()
         guard try PrivateUpdate.components(running).lexicographicallyPrecedes(PrivateUpdate.components(update.version))
         else { throw UpdateFailure.invalidRelease }
         let temporary = try workspace(in: files.temporaryDirectory)
         defer { try? files.removeItem(at: temporary) }
-        let archive = try fetch("/assets/\(update.assetID)", in: temporary, limit: update.size, download: true)
+        let archive = try download(temporary)
         try update.verify(Data(contentsOf: archive, options: .mappedIfSafe))
         let listing = temporary.appendingPathComponent("listing")
         try run("/usr/bin/unzip", ["-Z", "-l", archive.path], in: temporary, output: listing, maxSize: 4_000_000)
@@ -217,7 +260,8 @@ public struct PrivateUpdateService: Sendable {
         let incoming = try inode(next)
         let metadata = try info(next)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        guard metadata["CFBundleShortVersionString"] as? String == update.version,
+        guard matchesDistribution(metadata),
+              metadata["CFBundleShortVersionString"] as? String == update.version,
               let minimum = metadata["LSMinimumSystemVersion"] as? String,
               minimum.compare("\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)", options: .numeric) != .orderedDescending,
               try verifiedTeam(next, in: temporary) == verifiedTeam(app, in: temporary)

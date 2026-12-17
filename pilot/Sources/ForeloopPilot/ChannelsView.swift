@@ -34,6 +34,7 @@ struct ChannelsView: View {
     @State private var members: [UUID] = []
     @State private var lead: UUID?
     @State private var commands: [ChannelStore.CommandReceipt] = []
+    @State private var reviews: [UUID: ChannelStore.Review] = [:]
     @State private var tickets: [ChannelStore.Ticket] = []
     @State private var worktrees: [ChannelStore.Worktree] = []
     @State private var owners: [ChannelStore.FileOwner] = []
@@ -738,6 +739,7 @@ struct ChannelsView: View {
                     HStack(spacing: Gap.tight) { ticketActions(ticket, agent: managed ? agent : nil, channel: channel, tree: tree, running: running) }
                 }
             }
+            reviewMenu(ticket, channel: channel)
             if let run {
                 WorkspaceRule(.quiet)
                 ChannelRunSummary(run: run, style: style)
@@ -745,6 +747,37 @@ struct ChannelsView: View {
         }
         .controls(about: ticket.text)
         .modifier(LaneCard())
+    }
+
+    private func reviewMenu(_ ticket: ChannelStore.Ticket, channel: ChannelStore.Channel) -> some View {
+        let review = reviews[ticket.id]
+        var choices: [WorkspaceChoice<ChannelStore.Review.Trigger?>] = [
+            .init(value: nil, title: InterfaceLanguage.text("No review queued")),
+            .init(value: .hour, title: InterfaceLanguage.text("Review in one hour")),
+            .init(value: .retry, title: InterfaceLanguage.text("Review retry on failure"))
+        ]
+        let blocked = ChannelStore.Review.blockedSources(for: ticket.id, reviews: reviews)
+        for source in tickets where !blocked.contains(source.id) {
+            choices.append(.init(value: .after(source.id),
+                                 title: InterfaceLanguage.format("After success · %@", String(source.text.prefix(36)))))
+        }
+        return VStack(alignment: .leading, spacing: Gap.tight) {
+            WorkspacePicker(label: "Local review", selection: Binding(
+                get: { review?.trigger },
+                set: { trigger in
+                    perform { store in
+                        try store.queueReview(trigger, for: ticket, in: channel)
+                        await refreshSelection(channel)
+                    }
+                }), options: choices, size: .small)
+            if let review {
+                TimelineView(.periodic(from: .now, by: 30)) { clock in
+                    let due = review.isDue(at: clock.date, ticket: ticket.id, states: runs.mapValues(\.state))
+                    Text(due ? InterfaceLanguage.text("Review due · manual only") : InterfaceLanguage.text("Queued locally · manual only"))
+                        .font(style.uiFont(.label)).foregroundStyle(due ? style.ink : style.secondary)
+                }
+            }
+        }
     }
 
     private func stateMenu(_ ticket: ChannelStore.Ticket, channel: ChannelStore.Channel, running: Bool) -> some View {
@@ -860,12 +893,13 @@ struct ChannelsView: View {
                 (try store.members(in: channel), try store.tickets(in: channel), try store.worktrees(in: channel),
                  try store.fileOwners(in: channel), try store.latestRuns(in: channel), try store.commands(in: channel),
                  try store.lead(in: channel), try store.lastResults(in: channel),
-                 readCount > 0 ? try store.discussion(in: channel, count: readCount) : [])
+                 readCount > 0 ? try store.discussion(in: channel, count: readCount) : [], try store.queuedReviews(in: channel))
             }.value
             if selected == channel && selectionRequest == request {
                 members = data.0
                 lead = agents.first(where: { $0.id == data.6 })?.id
                 tickets = data.1
+                reviews = data.9
                 worktrees = data.2
                 owners = data.3
                 runs = data.4

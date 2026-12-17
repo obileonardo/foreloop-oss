@@ -94,6 +94,7 @@ struct ProjectHandoffView: View {
                     + (packet.omitted.isEmpty ? "" : " · " + InterfaceLanguage.format("%@ omitted", packet.omitted.count.formatted()))
             }, alert: error != nil || model.handoffError != nil)
             WorkspaceButton("Preview Handoff", role: prepared == nil ? .primary : .secondary, action: prepare)
+                .accessibilityIdentifier("handoff.preview")
                 .disabled(target == nil || preparing)
             WorkspaceButton(freshTab ? "Open New Tab" : InterfaceLanguage.format("Open in %@", target?.definition.name ?? "Space"),
                             role: prepared == nil ? .secondary : .primary, action: open)
