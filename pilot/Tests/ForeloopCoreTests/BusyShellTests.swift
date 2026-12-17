@@ -5,7 +5,7 @@ import Testing
 
 /// Runs a Shell on a terminal of its own, as a tab does.
 private func shell(_ arguments: [String], typing text: String = "", relay: String? = nil,
-                   until ready: (QuitProcessCensus) -> Bool) async throws -> QuitProcessCensus {
+                   afterPrompt marker: URL? = nil, until ready: (QuitProcessCensus) -> Bool) async throws -> QuitProcessCensus {
     let process = Process()
     let input = Pipe()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
@@ -17,6 +17,12 @@ private func shell(_ arguments: [String], typing text: String = "", relay: Strin
     defer { process.terminate() }
     input.fileHandleForWriting.write(Data(text.utf8))
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    if let marker {
+        while !FileManager.default.fileExists(atPath: marker.path), .now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path), "Bash did not return to its prompt")
+    }
     var census = QuitProcessCensus(relay: relay)
     while !ready(census), .now < deadline {
         try await Task.sleep(for: .milliseconds(10))
@@ -68,7 +74,15 @@ private extension QuitProcessCensus {
 
     /// A job at the prompt is work too, and the census says nothing is in front of the Shell.
     @Test func aJobBehindThePromptIsBusyButNotInFront() async throws {
-        let census = try await shell(["/bin/bash", "--norc", "-i"], typing: "/bin/sleep 44 &\n") { $0.commands.contains("sleep 44") }
+        // Read only after Bash has launched the job and returned to its prompt. During fork/exec
+        // a census can see the new command line alongside the previous process group.
+        let marker = URL.temporaryDirectory.appendingPathComponent("foreloop-prompt-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let quoted = "'" + marker.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let setup = "ready_file=\(quoted); PROMPT_COMMAND=': > \"$ready_file\"'; /bin/sleep 44 &\n"
+        let census = try await shell(["/bin/bash", "--norc", "-i"], typing: setup, afterPrompt: marker) {
+            $0.commands.contains("sleep 44")
+        }
         #expect(census.busyShells(excluding: []).values.contains(.init(command: "sleep 44", inFront: false, shellOnly: false)))
     }
 
