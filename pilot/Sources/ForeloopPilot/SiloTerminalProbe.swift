@@ -124,7 +124,8 @@ enum ProbeWindowCapture {
     static func write(_ window: NSWindow, in directory: URL, as name: String, activateOnRetry: Bool = true, requireFullWindow: Bool = false) async throws -> NSBitmapImageRep {
         for attempt in 0..<(requireFullWindow ? 8 : 3) {
             if attempt > 0 {
-                if activateOnRetry && (attempt == 1 || !requireFullWindow) {
+                if activateOnRetry && !ProcessInfo.processInfo.arguments.contains("--probe-background")
+                    && (attempt == 1 || !requireFullWindow) {
                     NSApp.activate(ignoringOtherApps: true)
                     window.makeKeyAndOrderFront(nil)
                     window.orderFrontRegardless()

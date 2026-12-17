@@ -3,30 +3,36 @@ import Foundation
 /// One entry per ended agent pane. Commands, prompts and credentials are never part of this file. A conversation is
 /// kept by its ID alone.
 public struct QuitRecovery: Codable, Equatable, Sendable {
+    public enum ResumeChoice: String, Codable, CaseIterable, Sendable {
+        case automatic, exact, fresh
+    }
+
     public struct Session: Codable, Equatable, Identifiable, Sendable {
         public let id: UUID
         public let spaceID: String
         public let name: String
         public let directory: String
         public fileprivate(set) var mayContinue = true
+        public let resumeChoice: ResumeChoice
         // Missing in notices written before crash recovery.
         package var interrupted: Bool?
         /// The conversation the agent said it was in. Versions before this one ignore it.
         public fileprivate(set) var conversation: ConversationID?
 
         private enum CodingKeys: String, CodingKey {
-            case id, spaceID, name, directory, mayContinue, interrupted, conversation
+            case id, spaceID, name, directory, mayContinue, interrupted, conversation, resumeChoice
         }
 
         /// `startsFresh` is for a pane whose conversation is empty, so the latest one in its folder is another one.
         public init(id: UUID, spaceID: String, name: String, directory: String,
-                    conversation: ConversationID? = nil, startsFresh: Bool = false) {
+                    conversation: ConversationID? = nil, startsFresh: Bool = false, resumeChoice: ResumeChoice = .automatic) {
             self.id = id
             self.spaceID = spaceID
             self.name = name
             self.directory = directory
-            self.conversation = conversation
-            mayContinue = !startsFresh
+            self.resumeChoice = resumeChoice
+            self.conversation = resumeChoice == .fresh ? nil : conversation
+            mayContinue = !startsFresh && resumeChoice == .automatic
         }
 
         public init(from decoder: Decoder) throws {
@@ -35,10 +41,13 @@ public struct QuitRecovery: Codable, Equatable, Sendable {
             spaceID = try fields.decode(String.self, forKey: .spaceID)
             name = try fields.decode(String.self, forKey: .name)
             directory = try fields.decode(String.self, forKey: .directory)
-            mayContinue = try fields.decode(Bool.self, forKey: .mayContinue)
+            // Legacy notices have no choice. Unknown preferences must never broaden recovery.
+            resumeChoice = fields.contains(.resumeChoice)
+                ? (try? fields.decode(ResumeChoice.self, forKey: .resumeChoice)) ?? .fresh : .automatic
+            mayContinue = try fields.decode(Bool.self, forKey: .mayContinue) && resumeChoice == .automatic
             interrupted = try fields.decodeIfPresent(Bool.self, forKey: .interrupted)
             // Anything but a UUID is no ID, and never a reason to lose the rest of the file.
-            conversation = ConversationID(try? fields.decode(String.self, forKey: .conversation))
+            conversation = resumeChoice == .fresh ? nil : ConversationID(try? fields.decode(String.self, forKey: .conversation))
         }
 
         public func sharesDirectory(with other: String) -> Bool {

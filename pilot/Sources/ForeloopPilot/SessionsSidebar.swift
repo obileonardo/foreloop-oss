@@ -76,6 +76,17 @@ private struct SessionGroup: View {
     let selectedSession: () -> Void
     @State private var renaming: UUID?
 
+    private func resumeOption(_ id: UUID, _ choice: QuitRecovery.ResumeChoice, _ label: String) -> some View {
+        Toggle(InterfaceLanguage.text(label), isOn: Binding(
+            get: { (model.paneResumeChoices[id] ?? .automatic) == choice },
+            set: { selected in
+                guard selected else { return }
+                model.paneResumeChoices[id] = choice
+                model.refreshAgentCheckpoint()
+            }
+        ))
+    }
+
     var body: some View {
         if !space.tabs.isEmpty {
             VStack(alignment: .leading, spacing: Gap.hair) {
@@ -127,7 +138,17 @@ private struct SessionGroup: View {
             .buttonStyle(WorkspaceRowStyle(selected: selected && pane == nil || selected && tab.layout.paneIDs.count > 1))
             .accessibilityIdentifier("sessions.row." + (pane ?? tab.id).uuidString)
             .simultaneousGesture(TapGesture(count: 2).onEnded { renaming = pane ?? tab.id })
-            .contextMenu { Button(rename) { renaming = pane ?? tab.id } }
+            .contextMenu {
+                Button(rename) { renaming = pane ?? tab.id }
+                if let id = pane ?? (tab.layout.paneIDs.count == 1 ? tab.selectedPaneID : nil),
+                   space.panes.contains(where: { $0.id == id && $0.runsAgent }) {
+                    Menu(InterfaceLanguage.text("When reopening")) {
+                        resumeOption(id, .automatic, "Automatic")
+                        resumeOption(id, .exact, "Exact conversation or fresh")
+                        resumeOption(id, .fresh, "Always start fresh")
+                    }
+                }
+            }
             .accessibilityLabel(InterfaceLanguage.format(pane == nil ? "Tab %@" : "Pane %@", title))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityAction(named: Text(rename)) { renaming = pane ?? tab.id }

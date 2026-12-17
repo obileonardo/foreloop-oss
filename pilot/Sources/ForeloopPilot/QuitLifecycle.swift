@@ -24,7 +24,8 @@ extension PilotModel {
                 } ?? pane.directory
                 let conversation = conversations[pane.id]
                 agents.append(.init(id: pane.id, spaceID: runtime.id, name: runtime.definition.name, directory: directory,
-                                    conversation: conversation?.id, startsFresh: conversation?.isEmpty == true))
+                                    conversation: conversation?.id, startsFresh: conversation?.isEmpty == true,
+                                    resumeChoice: paneResumeChoices[pane.id] ?? .automatic))
             }
         }
         return (agents, livePIDs)

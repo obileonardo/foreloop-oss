@@ -1027,12 +1027,16 @@ struct WorkspaceRowStyle: ButtonStyle {
 }
 
 struct RowFace: View {
+    var surface = SurfaceLight()
     let state: ControlState
     @Environment(\.workspaceStyle) private var style
 
     var body: some View {
         ZStack(alignment: .leading) {
             if state.selected { style.selectTint } else if state.hovered || state.pressed { style.plateHover }
+            if state.selected || state.hovered, surface.applies(to: style) {
+                surface.face(style, raised: state.selected)
+            }
             if state.selected { mark }
         }
         .allowsHitTesting(false)
@@ -1212,6 +1216,7 @@ extension View {
 
 /// The two dividers a layout has: the one that frames a surface, and the quieter one between things of a kind.
 struct WorkspaceRule: View {
+    var surface = SurfaceLight()
     enum Kind { case frame, quiet }
     var kind = Kind.quiet
     var vertical = false
@@ -1225,6 +1230,7 @@ struct WorkspaceRule: View {
     var body: some View {
         Rectangle()
             .fill(kind == .frame ? style.frameRule : style.quietRule)
+            .opacity(surface.applies(to: style) ? (kind == .frame ? Light.mid : Light.strong) : 1)
             .frame(width: vertical ? LineWeight.rule : nil, height: vertical ? nil : LineWeight.rule)
             .accessibilityHidden(true)
     }

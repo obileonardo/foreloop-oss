@@ -90,3 +90,13 @@ import Testing
     let after = try kernel()
     #expect(own >= min(before, after) - 1 && own <= max(before, after) + 1, "The app read \(own) between \(before) and \(after)")
 }
+
+@Test func repeatedMemoryReadsKeepLiveTimestampsAndInstalledCapacity() throws {
+    for index in 0..<10 {
+        let instant = Date(timeIntervalSince1970: Double(index))
+        let sample = try #require(SystemMemory.read(now: instant))
+        #expect(sample.sampledAt == instant)
+        #expect(sample.physicalBytes == ProcessInfo.processInfo.physicalMemory)
+        #expect(sample.usedBytes > 0 && sample.usedBytes <= sample.physicalBytes)
+    }
+}

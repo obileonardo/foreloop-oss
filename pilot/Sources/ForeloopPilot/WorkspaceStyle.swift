@@ -356,3 +356,46 @@ struct CapsaGlyph: View {
     }
 }
 
+
+/// Decorative reflections stay off the terminal, functional edges and high-contrast surfaces.
+struct SurfaceLight: DynamicProperty {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func applies(to style: WorkspaceStyle) -> Bool {
+        guard !opaque, contrast != .increased, style.isDark else { return false }
+        return style.layout == .roadster || (style.layout == .workstation && style.look.preset == .midnightGlass)
+    }
+
+    func edge(_ style: WorkspaceStyle, active: Bool) -> LinearGradient {
+        LinearGradient(colors: [style.ink.opacity(active ? Light.half : Light.low),
+                                style.ink.opacity(Light.faint), style.shade.opacity(Light.mid)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    func face(_ style: WorkspaceStyle, raised: Bool = false) -> LinearGradient {
+        LinearGradient(colors: [style.ink.opacity(raised ? Light.faint : Light.trace),
+                                .clear, style.shade.opacity(Light.soft)], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+struct RailSurface: View {
+    let style: WorkspaceStyle
+    var side = false
+    var light = SurfaceLight()
+
+    var body: some View {
+        if light.applies(to: style) {
+            if side {
+                LinearGradient(colors: [style.plate.opacity(Light.mid), style.plate.opacity(Light.soft)],
+                               startPoint: .top, endPoint: .bottom)
+            } else {
+                light.face(style)
+                    .overlay(alignment: .top) {
+                        LinearGradient(colors: [style.ink.opacity(Light.soft), .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(height: LineWeight.rule)
+                    }
+            }
+        }
+    }
+}

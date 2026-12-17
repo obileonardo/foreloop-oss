@@ -140,6 +140,7 @@ extension PilotModel {
                 launchPane(in: runtime, directory: folder.path, restoredID: session.id,
                            extraArguments: returns == .fresh ? [] : session.continuationArguments)
                 guard runtime.panes.contains(where: { $0.id == session.id }) else { continue }
+                paneResumeChoices[session.id] = session.resumeChoice
                 if case .conversation(let id) = returns { expect(id, in: session.id) }
             }
             remaining.removeAll { $0.id == session.id }

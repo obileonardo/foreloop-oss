@@ -50,3 +50,42 @@ import Testing
     #expect(size < 12 && 126 * 7.2 * size / 12 <= 516)
     #expect(CallMessage.fontSize(12, lineWidth: 300, available: 516) == 12)
 }
+
+@Test func offlinePairingNeedsBothConfirmationsBeforeExpiry() throws {
+    let start = Date(timeIntervalSince1970: 100)
+    var preview = try PairingPreview(now: start)
+    preview.confirmHost(now: start)
+    #expect(preview.phase == .comparing)
+    var expired = preview
+    expired.confirmGuest(expired.guestCode, now: start)
+    expired.confirmHost(now: start.addingTimeInterval(120))
+    #expect(expired.status(at: start.addingTimeInterval(120)) == .expired)
+    var mismatch = preview
+    mismatch.confirmGuest("invalid", now: start)
+    #expect(mismatch.phase == .revoked)
+    preview.confirmGuest(preview.guestCode, now: start)
+    preview.confirmHost(now: start)
+    #expect(preview.phase == .paired)
+    preview.revoke()
+    preview.confirmHost(now: start)
+    #expect(preview.phase == .revoked)
+}
+
+@Test func localPairingExpiryCannotBeReplayedAfterAClockChange() throws {
+    let start = Date(timeIntervalSince1970: 1000)
+    let timeout = start.addingTimeInterval(120)
+    for guestFirst in [true, false] {
+        var trial = try PairingPreview(now: start)
+        if guestFirst { trial.confirmGuest(trial.guestCode, now: start) }
+        trial.confirmHost(now: timeout)
+        trial.confirmGuest(trial.guestCode, now: start)
+        trial.confirmHost(now: start)
+        #expect(trial.phase == .expired)
+    }
+    var displayed = try PairingPreview(now: start)
+    displayed.expireIfNeeded(now: timeout)
+    #expect(displayed.status(at: start) == .expired)
+    var rollback = try PairingPreview(now: start)
+    rollback.confirmGuest(rollback.guestCode, now: start.addingTimeInterval(-1))
+    #expect(rollback.phase == .expired)
+}

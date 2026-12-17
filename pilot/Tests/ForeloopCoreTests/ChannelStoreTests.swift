@@ -320,3 +320,54 @@ import Testing
     }
     #expect(try store.channels(for: project) == [group])
 }
+
+@Test func localReviewsSurviveReopeningWithoutRunningTasks() throws {
+    let parent = URL.temporaryDirectory.appendingPathComponent("foreloop-review-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    var registry = ProjectRegistry()
+    let registered = registry.register(parent)
+    let project = try #require(registered)
+    let url = parent.appendingPathComponent("Channels.sqlite")
+    let store = ChannelStore(url: url)
+    let channel = try store.create(name: "Queue", for: project)
+    let other = try store.create(name: "Other", for: project)
+    var roster = AgentRoster()
+    var draft = AgentProfile()
+    draft.name = "Builder"
+    let agent = try roster.save(draft)
+    try store.setMember(agent.id, in: channel, included: true)
+    try store.post("@Builder First", to: channel, roster: roster)
+    let source = try #require(store.tickets(in: channel).first)
+    try store.post("@Builder Second", to: channel, roster: roster)
+    let target = try #require(store.tickets(in: channel).first { $0.id != source.id })
+    let date = Date(timeIntervalSince1970: 2000)
+    try store.queueReview(.hour, for: target, in: channel, now: date)
+    let timed = try #require(ChannelStore(url: url).queuedReviews(in: channel)[target.id])
+    #expect(!timed.isDue(at: date.addingTimeInterval(3599), ticket: target.id, states: [:]))
+    #expect(timed.isDue(at: date.addingTimeInterval(3600), ticket: target.id, states: [:]))
+    try store.queueReview(.retry, for: target, in: channel)
+    let retry = try #require(store.queuedReviews(in: channel)[target.id])
+    #expect(!retry.isDue(at: date, ticket: target.id, states: [target.id: .unconfirmed]))
+    #expect(retry.isDue(at: date, ticket: target.id, states: [target.id: .failed]))
+    #expect(throws: ChannelStore.StoreError.self) { try store.queueReview(.after(target.id), for: target, in: channel) }
+    #expect(throws: ChannelStore.StoreError.self) { try store.queueReview(.after(source.id), for: target, in: other) }
+    try store.queueReview(.after(source.id), for: target, in: channel)
+    let chain = try #require(store.queuedReviews(in: channel)[target.id])
+    #expect(!chain.isDue(at: date, ticket: target.id, states: [target.id: .completed]))
+    #expect(chain.isDue(at: date, ticket: target.id, states: [source.id: .completed]))
+    try store.post("@Builder Third", to: channel, roster: roster)
+    let third = try #require(store.tickets(in: channel).first { $0.id != target.id && $0.id != source.id })
+    try store.queueReview(.hour, for: source, in: channel, now: date)
+    try store.queueReview(.after(target.id), for: third, in: channel)
+    for id in [target.id, third.id] {
+        #expect(throws: ChannelStore.StoreError.self) { try store.queueReview(.after(id), for: source, in: channel) }
+        #expect(try ChannelStore(url: url).queuedReviews(in: channel)[source.id] == timed)
+    }
+    try store.queueReview(nil, for: target, in: channel)
+    try store.queueReview(.after(third.id), for: source, in: channel)
+    try store.queueReview(nil, for: third, in: channel)
+    try store.queueReview(nil, for: source, in: channel)
+    #expect(try store.queuedReviews(in: channel).isEmpty)
+    #expect(try store.latestRuns(in: channel).isEmpty)
+}

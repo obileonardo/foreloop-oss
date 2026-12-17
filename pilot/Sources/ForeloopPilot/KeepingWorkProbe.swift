@@ -13,8 +13,10 @@ extension WorkspacePagesProbe {
         var notes: [String] = []
         try await checkEnded(root, capture: capture, notes: &notes)
         try await checkClosing(root, capture: capture, notes: &notes)
-        try await checkDrafts(capture: capture, notes: &notes)
-        try await checkPortraits(capture: capture, notes: &notes)
+        if !CommandLine.arguments.contains("--probe-stress-close") {
+            try await checkDrafts(capture: capture, notes: &notes)
+            try await checkPortraits(capture: capture, notes: &notes)
+        }
         try notes.joined(separator: "\n").appending("\n")
             .write(to: directory.appendingPathComponent("keeping-work.txt"), atomically: true, encoding: .utf8)
     }
@@ -70,19 +72,54 @@ extension WorkspacePagesProbe {
             try await until("The Shell did not reach its prompt") { pane.atPrompt }
             return (tab, pane)
         }
+        func requestClose(_ id: UUID, _ description: String) async throws {
+            let start = ContinuousClock.now
+            model.closeTab(id)
+            try await until("Close never resolved for " + description) {
+                model.confirmation != nil || !shell.tabs.contains { $0.id == id }
+            }
+            notes.append(description + " close resolved in " + String(describing: start.duration(to: .now)))
+        }
+        if CommandLine.arguments.contains("--probe-stress-close") {
+            func series() async throws {
+                for _ in 0..<12 {
+                    let next = try await open()
+                    try await requestClose(next.tab, "Immediate")
+                    guard model.confirmation == nil else { throw Failure("Unexpected idle close warning") }
+                }
+            }
+            try await series()
+            let active = try await open()
+            guard active.pane.state.paste(text: "/bin/sleep 90"), active.pane.state.sendKey(.enter) else { throw Failure("No Shell input") }
+            try await until("Missing foreground sleep") { model.runningWork(in: [active.pane], of: shell).first?.name == "“sleep 90”" }
+            try await series()
+            try await requestClose(active.tab, "Foreground job")
+            guard let question = model.confirmation, question.message == "Closing will end “sleep 90”." else { throw Failure("Lost running job") }
+            model.answerConfirmation(question.id, allow: false)
+            try await until("Cancel lost the running command") {
+                model.runningWork(in: [active.pane], of: shell).first?.name == "“sleep 90”"
+            }
+            notes.append("24 idle closes passed and Cancel retained the running job.")
+            return
+        }
         let idle = try await open()
-        model.closeTab(idle.tab)
+        try await requestClose(idle.tab, "First prompt")
         guard model.confirmation == nil, !shell.tabs.contains(where: { $0.id == idle.tab }) else { throw Failure("An idle Shell tab asked before closing") }
+
+        let settled = try await open()
+        try await Task.sleep(for: .milliseconds(400))
+        try await requestClose(settled.tab, "Settled prompt")
+        guard model.confirmation == nil else { throw Failure("A settled idle Shell asked before closing") }
 
         let busy = try await open()
         guard busy.pane.state.paste(text: "/bin/sleep 90"), busy.pane.state.sendKey(.enter) else { throw Failure("No Shell input") }
         try await until("The running command was not seen") { !model.runningWork(in: [busy.pane], of: shell).isEmpty }
         let second = try await open()
-        model.closeTab(second.tab)
+        try await requestClose(second.tab, "Idle beside foreground job")
         guard model.confirmation == nil, !shell.tabs.contains(where: { $0.id == second.tab }) else {
             throw Failure("An idle Shell tab asked because another one is busy")
         }
-        model.closeTab(busy.tab)
+        try await requestClose(busy.tab, "Foreground job")
         guard let question = model.confirmation, question.message == "Closing will end “sleep 90”." else {
             throw Failure("The question did not name the command: " + (model.confirmation?.message ?? "none"))
         }
@@ -96,7 +133,7 @@ extension WorkspacePagesProbe {
         try await until("A background job at the prompt was not seen") {
             busy.pane.atPrompt && model.runningWork(in: [busy.pane], of: shell).first?.name == "“sleep 91”"
         }
-        notes.append("Idle Shell tabs closed at once, also beside a busy one. The question named sleep 90, then the background sleep 91.")
+        notes.append("Idle Shell tabs closed without asking, also beside a busy one. The question named sleep 90, then the background sleep 91.")
 
         // macOS's own bash has no prompt marks, so the engine can never say that it is at its prompt.
         var bash = ShellProfile()
@@ -113,7 +150,7 @@ extension WorkspacePagesProbe {
         guard jobs == 1, model.quitInventory().jobs == 1 else { throw Failure("Quitting counts \(model.quitInventory().jobs) Shell jobs instead of the one background sleep") }
         guard busy.pane.state.paste(text: "kill %1"), busy.pane.state.sendKey(.enter) else { throw Failure("No Shell input") }
         try await until("The background job did not end") { model.quitInventory().jobs == 0 }
-        model.closeTab(beside)
+        try await requestClose(beside, "Idle bash")
         guard model.confirmation == nil, !shell.tabs.contains(where: { $0.id == beside }) else { throw Failure("An idle bash tab asked before closing") }
 
         // exec replaces the Shell, so nothing runs under it.
@@ -121,7 +158,7 @@ extension WorkspacePagesProbe {
         guard replaced.pane.state.paste(text: "exec /usr/bin/vim -u NONE"), replaced.pane.state.sendKey(.enter) else { throw Failure("No Shell input") }
         try await until("A program that replaced its Shell was not seen") { !model.runningWork(in: [replaced.pane], of: shell).isEmpty }
         guard model.quitInventory().jobs == 1 else { throw Failure("Quitting does not count a program that replaced its Shell") }
-        model.closeTab(replaced.tab)
+        try await requestClose(replaced.tab, "Exec replacement")
         guard let warning = model.confirmation, warning.message == "Closing will end “vim -u NONE”." else {
             throw Failure("Closing a Shell replaced by vim says: " + (model.confirmation?.message ?? "nothing"))
         }
@@ -129,7 +166,7 @@ extension WorkspacePagesProbe {
         try capture("close-exec")
         model.answerConfirmation(warning.id, allow: true)
         try await until("Close did not end vim") { model.quitInventory().jobs == 0 && !shell.tabs.contains { $0.id == replaced.tab } }
-        notes.append("An idle /bin/bash tab closed at once. A Shell replaced by exec vim asked and named it, and quitting counted the same one job.")
+        notes.append("An idle /bin/bash tab closed without asking. A Shell replaced by exec vim asked and named it, and quitting counted the same one job.")
 
         let claude = try standIn("claude")
         model.launchPane(in: claude, overrideArguments: ["-c", "printf 'Waiting for you.\\n'; exec /bin/sleep 90"], directory: root.path)

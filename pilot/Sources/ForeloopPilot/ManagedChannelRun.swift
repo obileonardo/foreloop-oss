@@ -25,6 +25,7 @@ struct ManagedChannelRun: Sendable {
     struct Context: Sendable {
         let previous: [String]
         let includeProject: Bool
+        var savedSession: SavedAgentSession? = nil
     }
 
     let provider: ChannelProvider
@@ -107,7 +108,11 @@ struct ManagedChannelRun: Sendable {
         \(agent.instructions)
         """
         let packet: String
-        if delivery?.includeProject == false {
+        if let session = delivery?.savedSession {
+            guard session.agent == agent, session.project == project, editFiles.isEmpty,
+                  worktree == .readOnly(agentID: agent.id, in: channel) else { throw RunError.reviewChanged }
+            packet = try session.packet(channel: channel.name, provider: provider, rules: globalRules, at: reviewedAt).markdown
+        } else if delivery?.includeProject == false {
             packet = ""
         } else {
             packet = try ProjectHandoff.prepare(project: checkout, from: channel.name, to: provider.title,

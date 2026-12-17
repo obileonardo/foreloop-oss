@@ -2,6 +2,18 @@
 
 All notable public releases of Foreloop are documented here. Foreloop is pre-1.0 software; layouts, settings schemas, and internal tooling may evolve between minor releases.
 
+## v0.1.13
+
+- Project Preview waits for the pane to have a size before loading. Choose **Capture** and **Save on Mac** to keep a reviewed image locally. **Open latest** works offline. Saved images can contain sensitive information.
+- Codex readings now ignore unrelated limit groups. Visible RAM readings still refresh every second, with less polling overhead.
+- Closing a newly opened idle shell is less likely to trigger an unnecessary warning. Foreloop still asks when a job might be running.
+- Saved tasks stop if the project path redirects elsewhere. Channel reminders reject circular dependencies and never run tasks automatically.
+- Updates check the channel and repository before replacing the app.
+- In **Agents → Preview**, use **Save & Review** to prepare one managed read-only task on a supported profile. Approving a request can use provider quota.
+- Right-click an agent pane in Sessions to select its reopening behavior. Review provider hook changes before enabling them.
+- Codex checks visible limits every 30 seconds and rechecks on return. Supported Codex and Claude plans use provider-reported names.
+- Workstation and Tesla Roadster have quieter dark surfaces and clearer focus indicators.
+
 ## v0.1.11
 
 - In Agents, choose Preview to review a saved agent's Space, model and unsupported settings. Direct launch stays blocked because an interactive terminal cannot enforce the permission policy. Open Channels for managed runs.

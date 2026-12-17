@@ -181,6 +181,7 @@ struct ControlFace: View {
 /// A key on the drafting desk's glass: an even slate plate with a thin lit outline and a soft glow inside its edge,
 /// after the key row he picked (`ws-spacebar-expanse-bevelled-key-row`). Pressed or selected, the whole plate lights.
 private struct WorkstationFace: View {
+    var surface = SurfaceLight()
     let role: ControlRole
     let state: ControlState
     let joined: Bool
@@ -191,13 +192,23 @@ private struct WorkstationFace: View {
         if state.enabled, let base {
             shape.fill(base)
                 .overlay {
-                    // The light sits in the glass, even on all four sides.
-                    shape.inset(by: LineWeight.rule).strokeBorder(.white.opacity(style.isDark ? Light.soft : 0), lineWidth: LineWeight.heavy)
-                        .blur(radius: LineWeight.strong)
+                    if surface.applies(to: style) {
+                        shape.fill(surface.face(style, raised: state.selected || state.hovered))
+                    } else {
+                        shape.inset(by: LineWeight.rule).strokeBorder(.white.opacity(style.isDark ? Light.soft : 0), lineWidth: LineWeight.heavy)
+                            .blur(radius: LineWeight.strong)
+                    }
                 }
                 .overlay { if let light { shape.fill(light) } }
                 .clipShape(shape)
-                .overlay { if !joined { shape.strokeBorder(edge, lineWidth: LineWeight.rule) } }
+                .overlay {
+                    if !joined {
+                        shape.strokeBorder(edge, lineWidth: LineWeight.rule)
+                        if surface.applies(to: style) {
+                            shape.strokeBorder(surface.edge(style, active: state.selected || state.hovered), lineWidth: LineWeight.rule)
+                        }
+                    }
+                }
         } else if !state.enabled, role != .quiet, !joined {
             shape.strokeBorder(style.quietRule, lineWidth: LineWeight.rule)
         }
@@ -310,6 +321,7 @@ private struct SeveranceFaceplate: View {
 
 /// A machined plate with one cut corner, lit along its top shoulder. A red edge marks the selected one.
 private struct RoadsterFace: View {
+    var surface = SurfaceLight()
     let role: ControlRole
     let state: ControlState
     let joined: Bool
@@ -322,7 +334,10 @@ private struct RoadsterFace: View {
         } else if let base {
             shape.fill(LinearGradient(colors: base, startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .top) {
-                    if !joined, role != .primary || state.selected {
+                    if !joined, surface.applies(to: style) {
+                        style.controlOutline.inset(by: LineWeight.rule)
+                            .strokeBorder(surface.edge(style, active: state.selected || state.hovered), lineWidth: LineWeight.rule)
+                    } else if !joined, role != .primary || state.selected {
                         Rectangle().fill(style.litEdge).frame(height: LineWeight.rule).padding(.horizontal, LineWeight.rule).padding(.top, LineWeight.rule)
                     }
                 }

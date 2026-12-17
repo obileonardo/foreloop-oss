@@ -123,6 +123,73 @@ struct WorkspacePagesProbe {
               model.spaces.flatMap({ $0.panes.map { $0.id } }) == original else {
             throw Failure("Preview changed the roster, launched a pane or missed Channels")
         }
+        try await checkManagedSession(saved, at: project, capture: capture)
+    }
+
+    private func checkManagedSession(_ original: AgentProfile, at project: URL, capture: (String) throws -> Void) async throws {
+        guard let space = model.spaces.first(where: { $0.id == original.platformID }),
+              let store = model.channelStore else { throw Failure("Missing managed session fixture") }
+        let prior = space.resolution
+        defer { space.updateResolution(prior) }
+        let provider = directory.appendingPathComponent("codex")
+        let script = #"""
+        #!/bin/sh
+        input=$(/bin/cat)
+        case "$input" in *"Read the fixture"*"Review keyboard navigation."*"Context check"*) ;; *) exit 9 ;; esac
+        printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Review complete"}}' '{"type":"turn.completed","usage":{"input_tokens":4,"output_tokens":3}}'
+        """#
+        try script.write(to: provider, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: provider.path)
+        space.updateResolution(.init(binaryPath: provider.path))
+        try "Context check".write(to: project.appendingPathComponent("Guide.md"), atomically: true, encoding: .utf8)
+        var candidate = original
+        candidate.permissions = .init()
+        candidate.budgetPercent = nil
+        guard let agent = try model.saveAgent(candidate) else { throw Failure("Fixture profile was not saved") }
+        let ui = ProbeControls(window: window)
+        for allow in [false, true] {
+            model.selectLayout(allow ? .roadster : .workstation)
+            window.setContentSize(allow ? NSSize(width: 1440, height: 900) : WorkspaceView.minimumWindowSize)
+            model.showWorkspacePage(.agents)
+            try await Task.sleep(for: .milliseconds(420))
+            await ProbeControls.exposeNativeHierarchy()
+            try await ui.press("agent.preview")
+            guard let editor = try await ui.element("agent.session.task") as? NSTextView else {
+                throw Failure("No managed task editor")
+            }
+            window.makeFirstResponder(editor)
+            editor.selectAll(nil)
+            editor.insertText("Read the fixture", replacementRange: editor.selectedRange())
+            try await Task.sleep(for: .milliseconds(250))
+            _ = try await ui.visibleFrame("agent.session.review")
+            try capture(allow ? "session-roadster" : "session-workstation")
+            let before = model.approvals.first?.id
+            try await ui.press("agent.session.review")
+            for _ in 0..<80 {
+                if model.approvals.first?.id != before { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard let item = model.approvals.first, item.id != before, item.state == .pending,
+                  case .managedRun(let plan) = item.action, plan.binary == provider.path, plan.agent == agent,
+                  plan.prompt.contains("Context check"), plan.prompt.contains("Design review"),
+                  plan.arguments.contains("review-2"), try store.runHistory(in: plan.channel).runs.isEmpty else {
+                throw Failure("Missing exact single-agent review or premature dispatch")
+            }
+            model.resolveApproval(item.id, allow: allow)
+            if !allow {
+                guard try store.runHistory(in: plan.channel).runs.isEmpty else { throw Failure("Decline ran a task") }
+                model.closeFloatingWindow(.approvals)
+            } else {
+                for _ in 0..<100 {
+                    if try store.runHistory(in: plan.channel).runs.first?.state == .completed { break }
+                    try await Task.sleep(for: .milliseconds(120))
+                }
+                let runs = try store.runHistory(in: plan.channel).runs
+                guard runs.count == 1, runs.first?.reply == "Review complete" else {
+                    throw Failure("Expected one approved fixture reply")
+                }
+            }
+        }
     }
 
     func run(capture: (String) throws -> Void) async throws {

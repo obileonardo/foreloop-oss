@@ -228,7 +228,10 @@ struct InlineMeters: View {
     }
 
     private var sourceName: String? {
-        model.activeMeterSource
+        if let plan = model.activePlan {
+            return model.activeSpace.definition.name + " · " + plan.rawValue
+        }
+        return model.activeMeterSource
     }
 
     private var contextValue: String? {

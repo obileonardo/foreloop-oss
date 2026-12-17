@@ -38,7 +38,9 @@ struct PlatformAccountsView: View {
         HStack(spacing: Gap.inside) {
             AgentMarkTile(spaceID: account.id, style: style, size: PortraitSize.row)
             VStack(alignment: .leading, spacing: Gap.hair) {
-                Text(verbatim: account.definition.name).font(style.uiFont(.text, weight: .semibold))
+                let plan = account.status == .signedIn ? account.plan ?? model.usage(for: account.id)?.plan : nil
+                Text(verbatim: account.definition.name + (plan.map { " · " + $0.rawValue } ?? ""))
+                    .font(style.uiFont(.text, weight: .semibold))
                 if let information = account.version ?? account.binary {
                     Text(verbatim: information).font(style.monoFont(.label))
                         .foregroundStyle(style.secondary).lineLimit(1).truncationMode(.middle)

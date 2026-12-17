@@ -25,7 +25,7 @@ struct QuitRecoveryProbe {
                 throw Failure("The \(id) binary is not the isolated fixture")
             }
         }
-        window.makeKeyAndOrderFront(nil)
+        if !arguments.contains("--probe-background") { window.makeKeyAndOrderFront(nil) }
         window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1440, height: 900)), display: true)
         if phase == "return" {
             try await checkConversations(window, bin: fixtureBin)

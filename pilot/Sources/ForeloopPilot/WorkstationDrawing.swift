@@ -61,6 +61,7 @@ struct WorkstationDrawing: View {
 /// The sheet's title line: the Space and where it works, the keys, and the session's state. It runs the full width of
 /// the drawing, over the terminal, the instruments and any page.
 private struct WorkstationHeader: View {
+    var surface = SurfaceLight()
     @ObservedObject var model: PilotModel
     @ObservedObject var space: SpaceRuntime
     let style: WorkspaceStyle
@@ -82,11 +83,15 @@ private struct WorkstationHeader: View {
             SessionStatus(status: space.terminalStatus).padding(.trailing, Gap.inside)
         }
         .frame(height: Height.bar)
+        .background { RailSurface(style: style) }
         .background(style.drawingSurface)
-        .overlay { Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule).allowsHitTesting(false) }
+        .overlay {
+            Rectangle().strokeBorder(style.frameRule, lineWidth: LineWeight.rule)
+                .opacity(surface.applies(to: style) ? Light.mid : 1).allowsHitTesting(false)
+        }
         .overlay(alignment: .bottom) {
             // The title line's heavier edge, as a drawing's border is ruled.
-            Rectangle().fill(style.mist).frame(height: LineWeight.strong).allowsHitTesting(false).accessibilityHidden(true)
+            Rectangle().fill(style.mist).frame(height: surface.applies(to: style) ? LineWeight.rule : LineWeight.strong).allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }
@@ -97,13 +102,14 @@ extension WorkspaceStyle {
 }
 
 struct DrawingFrame: View {
+    var surface = SurfaceLight()
     let style: WorkspaceStyle
     var active = true
 
     var body: some View {
         EdgeCanvas(depth: { _ in EdgeInsets(top: 17, leading: 2, bottom: 17, trailing: 2) }) { context, size in
             let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
-            context.stroke(Path(bounds), with: .color(style.bracket.opacity(0.72)), lineWidth: 1)
+            context.stroke(Path(bounds), with: .color(style.bracket.opacity(surface.applies(to: style) ? Light.low : 0.72)), lineWidth: 1)
             let length: CGFloat = 15
             var registration = Path()
             for x in [bounds.minX, bounds.maxX] {
@@ -122,6 +128,7 @@ struct DrawingFrame: View {
 
 /// A fine point field and a coarser plotting datum surround the unprinted terminal.
 struct DrawingPaper: View {
+    var surface = SurfaceLight()
     let style: WorkspaceStyle
 
     private static let tile = NSImage(size: NSSize(width: 80, height: 80), flipped: false) { _ in
@@ -140,7 +147,7 @@ struct DrawingPaper: View {
     var body: some View {
         style.rail.overlay {
             Image(nsImage: Self.tile).renderingMode(.template).resizable(resizingMode: .tile)
-                .foregroundStyle(style.mist)
+                .foregroundStyle(style.mist).opacity(surface.applies(to: style) ? Light.half : 1)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

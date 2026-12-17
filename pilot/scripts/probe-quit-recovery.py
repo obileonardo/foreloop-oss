@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import plistlib
 import signal
 from pathlib import Path
 import struct
@@ -98,7 +99,7 @@ for line in sys.stdin:
 '''
 
 
-def check_conversations(executable, output, project, zdot):
+def check_conversations(executable, output, project, zdot, background):
     """Reopens each pane's own conversation after the app is killed, from the arguments the stand-ins print."""
     providers = project.parent / "bin"
     for name in ("claude", "agy", "grok"):
@@ -106,14 +107,14 @@ def check_conversations(executable, output, project, zdot):
         (providers / name).chmod(0o700)
     evidence = output / "conversations"
     (evidence / "home/.grok").mkdir(parents=True)
-    run_phase(executable, "talk", "workstation", LOOKS[0], evidence, project, zdot)
+    run_phase(executable, "talk", "workstation", LOOKS[0], evidence, project, zdot, background)
     saved = (evidence / "QuitRecovery.json").read_text()
     if "--dangerously" in saved or "before-clear" in saved:
         raise RuntimeError("The recovery file holds more than conversation IDs")
     gone = (evidence / "gone.id").read_text()
     store = evidence / "kept-conversations.txt"
     store.write_text(store.read_text().replace(gone + "\n", ""))
-    run_phase(executable, "return", "workstation", LOOKS[0], evidence, project, zdot)
+    run_phase(executable, "return", "workstation", LOOKS[0], evidence, project, zdot, background)
     for log in evidence.glob("*.log"):
         if any(path.read_text() in log.read_text(errors="replace") for path in evidence.glob("*.id")):
             raise RuntimeError(f"A conversation ID reached {log.name}")
@@ -122,11 +123,17 @@ def check_conversations(executable, output, project, zdot):
     return (evidence / "conversations.txt").read_text()
 
 
-def run_phase(executable, phase, layout, look, evidence, project, zdot):
+def run_phase(executable, phase, layout, look, evidence, project, zdot, background):
     providers = project.parent / "bin"
-    env = dict(os.environ, PATH=f"{providers}:/usr/bin:/bin:/usr/sbin", ZDOTDIR=str(zdot), SHELL="/bin/zsh",
+    home = evidence / "home"
+    home.mkdir(exist_ok=True)
+    # Only the stand-ins see the test environment. Do not inherit credentials,
+    # provider-specific paths or hooks from the caller's login shell.
+    env = dict(HOME=str(home), TMPDIR=tempfile.gettempdir(), LANG="en_US.UTF-8", PATH=f"{providers}:/usr/bin:/bin:/usr/sbin", ZDOTDIR=str(zdot), SHELL="/bin/zsh",
                FORELOOP_QUIT_PROOF=str(evidence), FORELOOP_QUIT_PHASE=phase)
     command = [str(executable), "--probe-dir", str(evidence), "--probe-quit-recovery", phase, layout, look]
+    if background:
+        command.append("--probe-background")
     with (evidence / f"{phase}.log").open("wb") as log:
         if phase not in ("interrupt", "talk", "recover"):
             result = subprocess.run(command, env=env, cwd=project, stdout=log, stderr=subprocess.STDOUT, timeout=45)
@@ -155,7 +162,7 @@ def run_phase(executable, phase, layout, look, evidence, project, zdot):
                     if result.poll() is None:
                         result.kill()
     if phase in ("interrupt", "talk"):
-        raise RuntimeError(f"Test app exited before interruption. See {evidence / 'interrupt.log'}")
+        raise RuntimeError(f"Test app exited before interruption. See {evidence / (phase + '.log')}")
     if result.returncode:
         raise RuntimeError(f"{layout} {look} {phase} exited {result.returncode}. See {evidence / (phase + '.log')}")
     expected = {"active": "active-confirmed.txt", "reopen": "reopen-verified.txt", "idle": "idle-requested.txt",
@@ -211,13 +218,20 @@ def main():
     parser.add_argument("--layout", choices=LAYOUTS, help="Run one layout for a focused regression check")
     parser.add_argument("--conversations-only", action="store_true", help="Only reopen the stand-ins' conversations")
     parser.add_argument("--crash-only", action="store_true", help="Only exercise the forced interruption matrix")
+    parser.add_argument("--background", action="store_true", help="Keep the test window behind the active app")
     args = parser.parse_args()
+    with (args.app / "Contents/Info.plist").open("rb") as source:
+        info = plistlib.load(source)
+    if info.get("ForeloopBuildVariant") != "test" or info.get("CFBundleIdentifier") != "com.elvisobi.foreloop.pilot.test":
+        parser.error("Use an isolated Foreloop Test build.")
+
     executable = args.app.resolve() / "Contents/MacOS/ForeloopPilot"
     if not os.access(executable, os.X_OK):
         parser.error(f"Missing Foreloop app executable at {executable}")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = []
+    background = args.background
     with tempfile.TemporaryDirectory(prefix="foreloop-quit-") as root:
         project = Path(root).resolve() / "Project"
         (project / "Sources").mkdir(parents=True)
@@ -237,13 +251,13 @@ def main():
         crash_zdot.mkdir()
         (crash_zdot / ".zshrc").write_text("unsetopt sharehistory\nHISTFILE=/dev/null\nPROMPT='FIXTURE_READY> '\n")
         if not args.crash_only:
-            report.append(check_conversations(executable, output, project, zdot))
+            report.append(check_conversations(executable, output, project, zdot, background))
             print(report[-1], flush=True)
         for look in ([] if args.conversations_only else LOOKS):
             evidence = output / f"crash-{look}"
             evidence.mkdir()
             layout = args.layout or "workstation"
-            run_phase(executable, "interrupt", layout, look, evidence, project, crash_zdot)
+            run_phase(executable, "interrupt", layout, look, evidence, project, crash_zdot, background)
             retained = evidence / "ShellRecoveryOutput.json"
             restart = look == "paperStudio"
             if retained.exists() != restart:
@@ -255,7 +269,7 @@ def main():
                 (project / "Agents").rename(project / "Offline")
             else:
                 (project / "Sources").rename(project / "OfflineSources")
-            run_phase(executable, "recover", layout, look, evidence, project, crash_zdot)
+            run_phase(executable, "recover", layout, look, evidence, project, crash_zdot, background)
             if not restart:
                 (project / "OfflineSources").rename(project / "Sources")
             if retained.exists() or (evidence / "QuitRecovery.json").exists():
@@ -269,7 +283,7 @@ def main():
                     raise RuntimeError("Wrong folder after Retry")
             elif any(evidence.glob("*.recover.started")):
                 raise RuntimeError("An agent started after Dismiss")
-            run_phase(executable, "clean", layout, look, evidence, project, crash_zdot)
+            run_phase(executable, "clean", layout, look, evidence, project, crash_zdot, background)
             if (evidence / "ShellWorkspace.json").exists():
                 raise RuntimeError("Opting out left a workspace behind")
             for name in ("interrupted", "activity"):
@@ -283,9 +297,9 @@ def main():
             for look in LOOKS:
                 evidence = output / f"{layout}-{look}"
                 evidence.mkdir()
-                run_phase(executable, "active", layout, look, evidence, project, zdot)
+                run_phase(executable, "active", layout, look, evidence, project, zdot, background)
                 verify_children_exited(evidence, "active")
-                run_phase(executable, "reopen", layout, look, evidence, project, zdot)
+                run_phase(executable, "reopen", layout, look, evidence, project, zdot, background)
                 if look == "paperStudio":
                     verify_children_exited(evidence, "reopen")
                 elif any(evidence.glob("*.reopen.started")):
@@ -298,19 +312,19 @@ def main():
                 print(report[-1], flush=True)
             idle = output / f"{layout}-idle"
             idle.mkdir()
-            run_phase(executable, "idle", layout, LOOKS[0], idle, project, zdot)
+            run_phase(executable, "idle", layout, LOOKS[0], idle, project, zdot, background)
             report.append(f"{layout}: Command-Q exited with only an idle Shell and no confirmation interaction.")
             print(report[-1], flush=True)
             if layout == "workstation":
                 busy = output / "workstation-busy-shell"
                 busy.mkdir()
-                run_phase(executable, "busy", layout, LOOKS[0], busy, project, zdot)
+                run_phase(executable, "busy", layout, LOOKS[0], busy, project, zdot, background)
                 report.append("The running Shell foreground job was named. Escape kept it alive. Control-C cleared the job and Command-Q exited normally.")
                 print(report[-1], flush=True)
                 for phase in ("window-close", "ended", "system-quit"):
                     edge = output / ("workstation-" + phase)
                     edge.mkdir()
-                    run_phase(executable, phase, layout, LOOKS[0], edge, project, zdot)
+                    run_phase(executable, phase, layout, LOOKS[0], edge, project, zdot, background)
                     if phase == "ended" and (edge / "QuitRecovery.json").exists():
                         raise RuntimeError("A finished fixture session wrote a reopen notice")
                     if phase == "system-quit" and not (edge / "QuitRecovery.json").is_file():

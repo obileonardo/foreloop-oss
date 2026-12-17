@@ -15,6 +15,17 @@ struct AgentRosterView: View {
     @State private var error: String?
     @State private var starter: AgentProfile?
     @State private var showModels = false
+    @State private var preparingSession = false
+    @State private var tasks: [String: [UUID: String]] = [:]
+
+    private var sessionProject: RegisteredProject? {
+        guard model.activeProjectPath != "/", model.activeProjectPath != NSHomeDirectory() else { return nil }
+        return model.projects.entry(at: model.activeProjectPath)
+    }
+    private func canReview(_ agent: AgentProfile) -> Bool {
+        SavedAgentSession.supports(agent) && model.channelStore != nil
+            && model.spaces.contains { $0.id == agent.platformID && $0.resolution.isInstalled }
+    }
     private enum Page { case profile, policy, preview }
     @State private var page = Page.profile
     @State private var seats: [WorkMethodProject.Seat] = []
@@ -154,8 +165,26 @@ struct AgentRosterView: View {
         }
         if page == .preview, let source, !edit.differs(from: source) {
             if source.archivedAt == nil, ChannelProvider(rawValue: source.platformID) != nil {
-                WorkspaceButton("Open Channels", role: .primary) { model.showWorkspacePage(.channels) }
+                WorkspaceButton("Open Channels", role: .quiet) { model.showWorkspacePage(.channels) }
                     .accessibilityIdentifier("agent.preview.channels")
+                if let project = sessionProject, canReview(source) {
+                    let body = tasks[project.id]?[source.id] ?? ""
+                    WorkspaceButton("Save & Review", role: .primary) {
+                        preparingSession = true
+                        error = nil
+                        Task {
+                            defer { preparingSession = false }
+                            do {
+                                try await model.reviewSavedAgent(source, project: project, task: body)
+                                if tasks[project.id]?[source.id] == body { tasks[project.id]?[source.id] = nil }
+                            } catch {
+                                self.error = InterfaceLanguage.text("Couldn’t prepare this task. Check the request, profile and context files.")
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("agent.session.review")
+                    .disabled(preparingSession || body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
         } else {
             WorkspaceButton("Save Agent", role: .primary, action: save)
@@ -213,9 +242,9 @@ struct AgentRosterView: View {
     /// The least height a writing field keeps: its label and four lines.
     private static let writing: CGFloat = 108
 
-    private func writing(_ label: String, prompt: String, text: Binding<String>, code: Bool = false, tight: Bool = false) -> some View {
+    private func writing(_ label: String, prompt: String, text: Binding<String>, code: Bool = false, tight: Bool = false, identifier: String? = nil) -> some View {
         let minHeight: CGFloat = tight ? 96 : Self.writing
-        return field(label) { WorkspaceEditor(label, prompt: prompt, text: text, code: code) }
+        return field(label) { WorkspaceEditor(label, prompt: prompt, text: text, code: code, identifier: identifier) }
             .frame(minHeight: minHeight, idealHeight: minHeight, maxHeight: .infinity)
     }
 
@@ -317,18 +346,34 @@ struct AgentRosterView: View {
                         field("Default model") {
                             switch modelSupport {
                             case .providerDefault: previewValue(InterfaceLanguage.text("Provider default"))
-                            case .managedOnly: previewValue(agent.model, status: "Channel only")
+                            case .managedOnly: previewValue(agent.model, status: canReview(agent) ? nil : "Channel only")
                             case .unsupported: previewValue(agent.model, status: "Unsupported")
                             }
                         }
-                        field("Settings excluded from this Space") {
+                        field(canReview(agent) ? "Saved settings" : "Settings excluded from this Space") {
                             previewValue(settings.map(settingName).joined(separator: " · "))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 WorkspaceRule(.quiet)
-                previewNote("Launch blocked. A terminal Space can’t enforce this agent’s permissions.", id: "agent.preview.blocked")
+                if canReview(agent), let project = sessionProject {
+                    SectionHeader("Managed session")
+                    Text(verbatim: project.name).font(style.uiFont(.text, weight: .medium)).lineLimit(1)
+                        .truncationMode(.middle).help(project.path)
+                    previewNote("Read-only. Save the task in Channels and review the exact input before sending.", id: "agent.session.notice")
+                    writing("Task", prompt: "What should this agent do?", text: Binding(
+                        get: { tasks[project.id]?[agent.id] ?? "" },
+                        set: { tasks[project.id, default: [:]][agent.id] = $0; error = nil }
+                    ), tight: compact, identifier: "agent.session.task")
+                    .id(project.id + agent.id.uuidString)
+                    .disabled(preparingSession)
+                } else if canReview(agent) {
+                    previewNote("Open a project to start a managed session.", id: "agent.session.project")
+                } else {
+                    previewNote("Launch blocked. A terminal Space can’t enforce this agent’s permissions.", id: "agent.preview.blocked")
+                    previewNote("Managed sessions require an installed, supported provider, a valid model and all permissions off.", id: "agent.session.policy")
+                }
             }
         }
     }

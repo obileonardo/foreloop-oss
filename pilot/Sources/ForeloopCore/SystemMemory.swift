@@ -101,7 +101,16 @@ public struct SystemMemory: Equatable, Sendable {
         return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : nil
     }
 
-    /// Reads the current memory with two Mach calls and two sysctls: no process is started and nothing is written.
+    // Installed RAM and the page size are fixed for this process. Pressure and page counts are live.
+    private static let installedBytes = ProcessInfo.processInfo.physicalMemory
+    private static let pageBytes: UInt64 = {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        var size: vm_size_t = 0
+        return host_page_size(host, &size) == KERN_SUCCESS ? UInt64(size) : 0
+    }()
+
+    /// Read the current page counts and pressure without starting a process.
     public static func read(now: Date = .now) -> SystemMemory? {
         var statistics = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
@@ -112,18 +121,14 @@ public struct SystemMemory: Equatable, Sendable {
                 host_statistics64(host, HOST_VM_INFO64, $0, &count)
             }
         }
-        var pageSize: vm_size_t = 0
-        guard result == KERN_SUCCESS, host_page_size(host, &pageSize) == KERN_SUCCESS, pageSize > 0 else { return nil }
-        var physical: UInt64 = 0
-        var size = MemoryLayout<UInt64>.size
-        guard sysctlbyname("hw.memsize", &physical, &size, nil, 0) == 0, physical > 0 else { return nil }
+        guard result == KERN_SUCCESS, installedBytes > 0, pageBytes > 0 else { return nil }
         var level: Int32 = 0
-        size = MemoryLayout<Int32>.size
+        var size = MemoryLayout<Int32>.size
         let pressure = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0
             ? Pressure(rawValue: Int(level)) : nil
         let pages = Pages(anonymous: UInt64(statistics.internal_page_count), purgeable: UInt64(statistics.purgeable_count),
                           wired: UInt64(statistics.wire_count), compressor: UInt64(statistics.compressor_page_count))
-        return SystemMemory(pages: pages, pageSize: UInt64(pageSize), physicalBytes: physical, pressure: pressure,
+        return SystemMemory(pages: pages, pageSize: pageBytes, physicalBytes: installedBytes, pressure: pressure,
                             sampledAt: now)
     }
 }
